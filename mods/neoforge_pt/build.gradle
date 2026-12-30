@@ -1,0 +1,88 @@
+plugins {
+    id 'java'
+    id 'net.neoforged.moddev' version '2.0.150'
+}
+
+version = mod_version
+group = 'dev.texelrt'
+base { archivesName = 'texelrt' }
+
+java { toolchain.languageVersion = JavaLanguageVersion.of(21) }
+
+repositories {
+    mavenCentral()
+    maven { url = 'https://maven.createmod.net' }
+    maven { url = 'https://api.modrinth.com/maven' }
+}
+
+neoForge {
+    version = project.neo_version
+    runs {
+        client {
+            client()
+            gameDirectory = project.file('run')
+            def xj = System.getenv('TEXELRT_RUN_JVM')
+            if (xj) jvmArguments.addAll(xj.trim().split(/\s+/) as List)
+            def xa = System.getenv('TEXELRT_RUN_ARGS')
+            if (xa) programArguments.addAll(xa.trim().split(/\s+/) as List)
+        }
+    }
+    mods {
+        texelrt { sourceSet sourceSets.main }
+    }
+}
+
+dependencies {
+    // Vulkan bindings are not part of Minecraft's LWJGL set: embed them (Jar-in-Jar).
+    jarJar(implementation("org.lwjgl:lwjgl-vulkan")) {
+        version { strictly '[3.3.3,3.4)'; prefer '3.3.3' }
+    }
+    // Flywheel + Create API for the native capture backend (compile only; runtime jars are provisioned by the modpack)
+    def localFw = file('libs/compile/flywheel-neoforge-1.21.1-1.0.6.jar')
+    def localCreate = file('libs/compile/create-1.21.1-6.0.10.jar')
+    if (localFw.exists() && localCreate.exists()) {
+        compileOnly files(localFw, localCreate)
+    } else {
+        compileOnly 'dev.engine-room.flywheel:flywheel-neoforge-1.21.1:1.0.6'
+        compileOnly 'maven.modrinth:create:6.0.10+mc1.21.1'
+    }
+    // dev runs on 1.21.1 need it on the runtime classpath explicitly
+    additionalRuntimeClasspath "org.lwjgl:lwjgl-vulkan:3.3.3"
+}
+
+tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
+
+// ---------------------------------------------------------------- GLSL -> SPIR-V (needs glslc on PATH)
+def shaderOut = layout.buildDirectory.dir('generated/shaderRes')
+def shaderTasks = ['primary', 'compact', 'trace', 'cells', 'recon', 'reconnet', 'reconlat', 'sky', 'fog', 'resolve', 'upscale'].collect { name ->
+    tasks.register("shader_${name}", Exec) {
+        def outFile = shaderOut.get().file("texelrt/shaders/pass_${name}.spv").asFile
+        inputs.dir('shaders')
+        outputs.file(outFile)
+        doFirst { outFile.parentFile.mkdirs() }
+        commandLine 'glslc', '--target-env=vulkan1.2', '-O', '-I', 'shaders', "shaders/pass_${name}.comp", '-o', outFile.absolutePath
+    }
+}
+
+// ---------------------------------------------------------------- Rust helper (bundled into the jar, Linux x86_64)
+def rustOut = layout.buildDirectory.dir('generated/rustRes')
+def buildRust = tasks.register('buildRust', Exec) {
+    onlyIf { !project.hasProperty('skipRust') }
+    workingDir 'rust'
+    inputs.dir('rust/src')
+    inputs.file('rust/Cargo.toml')
+    outputs.file('rust/target/release/texelrt-geom')
+    commandLine 'cargo', 'build', '--release'
+}
+def stageRust = tasks.register('stageRust', Copy) {
+    dependsOn buildRust
+    onlyIf { !project.hasProperty('skipRust') }
+    from('rust/target/release/texelrt-geom')
+    into rustOut.map { it.dir('texelrt/native/linux-x86_64') }
+}
+
+sourceSets.main.resources.srcDir(shaderOut)
+sourceSets.main.resources.srcDir(rustOut)
+tasks.named('processResources') { dependsOn shaderTasks, stageRust }
+
+tasks.named('jar') { exclude 'dev/texelrt/harness/**' }

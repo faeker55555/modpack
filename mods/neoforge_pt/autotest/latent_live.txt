@@ -1,0 +1,27 @@
+# s-0575 (u-0196): live client check of reconstruction mode 3 (latent net) next to 1 and 2
+world tx_preset
+waitsec 3
+rt on
+preset 2
+hud on
+recon 2
+log --- NEURAL (std) ---
+waitsec 8
+shot recon2_std
+recon 3
+log --- LATENT ---
+settings
+waitsec 10
+shot recon3_latent
+recon 1
+log --- FITTED again ---
+waitsec 5
+recon 3
+waitsec 5
+screen options
+waitsec 2
+shot latent_menu
+screen none
+recon 1
+hud off
+quit

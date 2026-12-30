@@ -1,0 +1,37 @@
+# s-0535: block edits with meshing on worker threads. A wall, a lamp, both gone again, then 9000 blocks at once. Every step is photographed a few ticks later.
+worldn tx_rtx
+waitsec 4
+rt on
+fps 260
+hud off
+cmd gamerule doDaylightCycle false
+cmd gamerule doWeatherCycle false
+cmd gamerule doMobSpawning false
+cmd gamerule commandModificationBlockLimit 40000
+cmd weather clear
+cmd time set 18000
+preset 2
+gobiome minecraft:plains 215 6
+waitsec 14
+gui off
+wait 5
+shot edit0_before
+cmd fill ^-3 ^-1 ^7 ^3 ^4 ^7 minecraft:quartz_block
+wait 4
+shot edit1_wall
+cmd setblock ^ ^1 ^5 minecraft:glowstone
+wait 12
+shot edit2_lamp
+cmd fill ^-4 ^-1 ^4 ^4 ^5 ^8 minecraft:air
+wait 4
+shot edit3_gone
+wait 20
+shot edit4_gone_later
+log --- burst
+cmd fill ^-12 ^ ^18 ^12 ^14 ^40 minecraft:stone
+wait 8
+shot edit5_burst
+cmd fill ^-14 ^ ^16 ^14 ^16 ^42 minecraft:air
+wait 8
+shot edit6_burst_gone
+quit

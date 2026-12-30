@@ -1,0 +1,48 @@
+# s-0543: ice / glass / water reflection review scene (Artem's screenshots): ice pillars in a pool, a glass wall, low sun, texel LOD boundary at 24 blocks.
+world tx_ice
+waitsec 3
+rt on
+preset 2
+fps 260
+dynres off
+res 1.0
+hud on
+cmd gamerule doDaylightCycle false
+cmd gamerule doWeatherCycle false
+cmd gamerule doMobSpawning false
+cmd weather clear
+cmd fill -2 -62 -2 60 -50 36 air
+cmd fill -2 -61 -2 60 -61 36 packed_ice
+cmd fill 0 -60 0 5 -60 34 packed_ice
+cmd fill 6 -60 0 56 -60 34 packed_ice
+cmd fill 6 -59 0 56 -59 34 water
+cmd fill 10 -58 10 11 -48 11 ice
+cmd fill 14 -58 14 15 -52 15 packed_ice
+cmd fill 18 -58 8 18 -48 12 blue_ice
+cmd fill 24 -58 18 25 -50 19 ice
+cmd fill 30 -58 6 31 -46 7 ice
+cmd fill 38 -58 20 39 -44 21 ice
+cmd fill 46 -58 12 47 -46 13 ice
+cmd fill 22 -58 2 22 -50 30 glass
+cmd fill 16 -58 24 16 -52 24 light_blue_stained_glass
+cmd fill 20 -58 4 21 -58 4 blue_ice
+waitsec 2
+gui off
+cmd time set 1400
+cmd tp @s 2.5 -58 8.5 -90 8
+waitsec 14
+hud off
+wait 6
+shot ice_a_sunview
+cmd tp @s 4.5 -58 20.5 -60 22
+waitsec 8
+shot ice_b_down
+cmd tp @s 3.5 -58 14.5 -100 -6
+waitsec 8
+shot ice_c_glasswall
+cmd time set 11000
+cmd tp @s 2.5 -58 8.5 -90 10
+waitsec 10
+shot ice_d_lowsun
+log AUTOTEST ice review done
+quit

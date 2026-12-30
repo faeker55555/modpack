@@ -1,0 +1,78 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#define TRACE_1D
+#include "common.glsl"
+
+// s-0534 sky lookup table (u2.x bit 9 = 512, FrameParams.physicalSky): Rayleigh + Mie + ozone single scattering along SKY_W x SKY_H view directions
+// (azimuth away from the sun x elevation, dense near the horizon), plus a cheap isotropic term for higher orders. Recomputed every frame (~3000 texels),
+// read by skyRadiance(). Sun below the horizon still lights the upper air, so dusk and dawn come out by themselves; at night the moon takes the sun's place.
+const vec3 BR = vec3(5.802e-3, 13.558e-3, 33.1e-3);       // per km
+const float BMS = 3.996e-3, BME = 4.44e-3;
+const vec3 BO = vec3(0.650e-3, 1.881e-3, 0.085e-3);
+const float RG = 6360.0, RT = 6460.0;
+
+float rayTop(vec3 p, vec3 d, float r) {      // distance to the sphere of radius r from inside, or first hit from outside (-1: none)
+    float b = dot(p, d), c = dot(p, p) - r * r, q = b * b - c;
+    if (q < 0.0) return -1.0;
+    q = sqrt(q);
+    float t0 = -b - q, t1 = -b + q;
+    return t0 > 0.0 ? t0 : (t1 > 0.0 ? t1 : -1.0);
+}
+vec3 extinction(float h, out vec3 sr, out float sm) {
+    sr = BR * exp(-h / 8.0);
+    sm = BMS * exp(-h / 1.2);
+    return sr + vec3(BME * exp(-h / 1.2)) + BO * max(0.0, 1.0 - abs(h - 25.0) / 15.0);
+}
+vec3 sunTrans(vec3 p, vec3 l) {
+    if (rayTop(p, l, RG) > 0.0) return vec3(0.0);
+    float t = rayTop(p, l, RT);
+    vec3 od = vec3(0.0);
+    vec3 sr; float sm;
+    for (int i = 0; i < 8; i++) {
+        float u0 = float(i) / 8.0, u1 = float(i + 1) / 8.0;
+        float a = t * u0 * u0, b = t * u1 * u1;
+        od += extinction(length(p + l * (0.5 * (a + b))) - RG, sr, sm) * (b - a);
+    }
+    return exp(-od);
+}
+vec3 scatter(vec3 d, vec3 l) {
+    vec3 p = vec3(0.0, RG + 0.3, 0.0);
+    float t = rayTop(p, d, RT);
+    float c = dot(d, l);
+    float pr = 0.0596831 * (1.0 + c * c);
+    const float g = 0.78;
+    float pm = 0.1193662 * (1.0 - g * g) * (1.0 + c * c) / ((2.0 + g * g) * pow(max(1.0 + g * g - 2.0 * g * c, 1e-4), 1.5));
+    vec3 T = vec3(1.0), L = vec3(0.0);
+    const int N = 24;
+    for (int i = 0; i < N; i++) {
+        float u0 = float(i) / float(N), u1 = float(i + 1) / float(N);
+        float a = t * u0 * u0, b = t * u1 * u1;
+        vec3 q = p + d * (0.5 * (a + b));
+        vec3 sr; float sm;
+        vec3 ex = extinction(length(q) - RG, sr, sm);
+        vec3 st = exp(-ex * (b - a));
+        vec3 ts = sunTrans(q, l);
+        vec3 s = ts * (sr * pr + sm * pm) + (ts + 0.03 * smoothstep(-0.18, 0.05, l.y)) * (sr + sm) * (0.0796 * 0.42);
+        L += T * s * (vec3(1.0) - st) / max(ex, vec3(1e-7));
+        T *= st;
+    }
+    return L;
+}
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= uint(SKY_W * SKY_H)) return;
+    float az = (float(i % uint(SKY_W)) / float(SKY_W - 1)) * PI;
+    float v = float(i / uint(SKY_W)) / float(SKY_H - 1);
+    float el = v * v * (0.5 * PI);
+    vec3 sun = lightDir.w > 0.0 ? lightDir.xyz : -lightDir.xyz;       // the light in the UBO is the moon at night: the sun is opposite
+    vec3 d = vec3(cos(el) * cos(az), sin(el), cos(el) * sin(az));
+    float se = clamp(sun.y, -1.0, 1.0);
+    vec3 ls = vec3(sqrt(max(0.0, 1.0 - se * se)), se, 0.0);
+    // azimuth is measured from the SUN's side; the moon stands on the opposite side of the sky
+    vec3 lm = vec3(-ls.x, -se, 0.0);
+    vec3 c = scatter(d, ls) * 19.0;
+    if (se < 0.12) c += scatter(d, lm) * vec3(0.16, 0.19, 0.27) * smoothstep(0.12, -0.10, se) + vec3(0.0011, 0.0016, 0.0034);
+    c = mix(c, vec3(dot(c, vec3(0.25, 0.5, 0.25))) * vec3(0.60, 0.64, 0.70), anim0.w * 0.92);      // rain: grey, a little darker
+    sky[i] = vec4(c, 1.0);
+}

@@ -1,0 +1,59 @@
+plugins {
+    id 'java'
+}
+
+version = mod_version
+group = 'dev.faekpack'
+base { archivesName = 'faekpack-bootstrapper' }
+
+java {
+    toolchain.languageVersion = JavaLanguageVersion.of(21)
+}
+
+repositories {
+    mavenCentral()
+    maven { url = 'https://maven.neoforged.net/releases' }
+    maven { url = 'https://libraries.minecraft.net' }
+}
+
+dependencies {
+    compileOnly "net.neoforged.fancymodloader:loader:${fml_version}"
+    compileOnly 'org.slf4j:slf4j-api:2.0.16'
+
+    testImplementation platform('org.junit:junit-bom:5.11.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+    testImplementation 'org.slf4j:slf4j-simple:2.0.16'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+}
+
+def companionResDir = layout.buildDirectory.dir('generated/companionRes')
+def stageCompanion = tasks.register('stageCompanion', Copy) {
+    dependsOn ':companion:jar'
+    from(project(':companion').tasks.named('jar').flatMap { it.archiveFile })
+    into(companionResDir.map { it.dir('META-INF/faekpack') })
+    rename { 'faekpack-companion.jar' }
+}
+
+sourceSets.main.resources.srcDir(companionResDir)
+tasks.named('processResources') {
+    dependsOn stageCompanion
+}
+
+tasks.named('jar') {
+    manifest {
+        attributes(
+            'Main-Class': 'dev.faekpack.bootstrap.BootstrapMain',
+            'Implementation-Title': 'FaekPack Bootstrapper',
+            'Implementation-Version': project.version,
+            'Automatic-Module-Name': 'dev.faekpack.bootstrap'
+        )
+    }
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+}

@@ -1,0 +1,9 @@
+{
+  "key.categories.texelrt": "TexelRT",
+  "key.texelrt.toggle": "Toggle path tracer",
+  "key.texelrt.debug": "Cycle debug view",
+  "key.texelrt.options": "Open TexelRT options",
+  "key.texelrt.reset_cache": "Reset TexelRT light cache",
+  "key.texelrt.capture": "Capture scene for benchmark",
+  "texelrt.screen.title": "TexelRT Path Tracer"
+}

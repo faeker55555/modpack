@@ -1,0 +1,65 @@
+# s-0565: capture trial chamber rooms for reconstruction training data
+worldn tx_trial2_s0565
+waitsec 8
+rt on
+preset 2
+dynres off
+res 1.0
+lod off
+cmd gamerule doDaylightCycle false
+cmd gamerule doMobSpawning false
+cmd gamerule randomTickSpeed 0
+cmd difficulty peaceful
+gui off
+gotrial 0
+waitsec 14
+shot trial_00
+capture
+waitsec 3
+gotrial 1
+waitsec 14
+shot trial_01
+capture
+waitsec 3
+gotrial 2
+waitsec 14
+shot trial_02
+capture
+waitsec 3
+gotrial 3
+waitsec 14
+shot trial_03
+capture
+waitsec 3
+gotrial 5
+waitsec 14
+shot trial_05
+capture
+waitsec 3
+gotrial 7
+waitsec 14
+shot trial_07
+capture
+waitsec 3
+gotrial 9
+waitsec 14
+shot trial_09
+capture
+waitsec 3
+gotrial 12
+waitsec 14
+shot trial_12
+capture
+waitsec 3
+gotrial 15
+waitsec 14
+shot trial_15
+capture
+waitsec 3
+gotrial 19
+waitsec 14
+shot trial_19
+capture
+waitsec 3
+log AUTOTEST trial capture done
+quit

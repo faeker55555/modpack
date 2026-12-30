@@ -1,0 +1,35 @@
+# s-0537: Create machines (Flywheel visuals) with full override: two shots one second apart must differ where the cogs are, name tag + beacon beam in the picture.
+world tx_create
+waitsec 3
+cmd time set 14000
+cmd gamerule doDaylightCycle false
+cmd gamerule doMobSpawning false
+cmd fill 0 -61 8 14 -61 14 minecraft:stone_bricks
+cmd setblock 3 -60 11 create:creative_motor[facing=up]
+cmd setblock 3 -59 11 create:shaft[axis=y]
+cmd setblock 3 -58 11 create:large_cogwheel[axis=y]
+cmd setblock 9 -60 11 create:creative_motor[facing=up]
+cmd setblock 9 -59 11 create:cogwheel[axis=y]
+cmd setblock 9 -58 11 create:large_cogwheel[axis=y]
+cmd setblock 6 -60 13 lantern
+cmd fill 17 -61 11 19 -61 13 minecraft:iron_block
+cmd setblock 18 -60 12 beacon
+cmd summon villager 6.5 -60 10.5 {NoAI:1b,Rotation:[180f,0f],CustomName:'"Jensen"',CustomNameVisible:1b}
+cmd summon pig 11.5 -60 7.5 {NoAI:1b,Glowing:1b,Rotation:[180f,0f]}
+cmd tp @s 7 -60 4 -12 2
+rt on
+preset 2
+fps 260
+dynres off
+res 1.0
+fx override on
+waitsec 16
+fwstat
+shot create_a
+waitsec 1
+shot create_b
+fx override off
+waitsec 3
+fwstat
+shot create_overlay_mode
+quit

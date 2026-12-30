@@ -1,0 +1,4 @@
+FaekPack (NeoForge 1.21.1) — Create + Aeronautics + Sable + TexelRT
+Press F8 in-game to configure TexelRT quality presets (Performance / Balanced / Quality / Ultimate).
+Press F9 to toggle hardware path tracing, F10 to cycle debug views.
+Run /faekpack status in-game to inspect manifest sync state, or edit config/faekpack-bootstrap.json to switch profiles (minimal, default, full).

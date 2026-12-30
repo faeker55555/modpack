@@ -1,0 +1,193 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+
+// Pass A: one primary ray per pixel through the real world TLAS (RT-core ray query), snap the hit to
+// its world texel, and claim that texel in the irradiance cache. Exactly one pixel per texel per frame
+// wins the claim and later traces the paths for it. With labPBR enabled the per-pixel material
+// (shading normal, AO, roughness, F0/metal, emission) is decoded here and stored in the G-buffer.
+
+bool claimTexel(uint key, out uint slot) {
+    uint frame = u0.x;
+    uint mask = u1.x;
+    uint base = key & mask;
+    uint vIdx = 0u, vAge = 0u, vKey = 0u;              // s-0535: the entry on the way that has been out of sight the longest (vAge = log2 class, 0 = none)
+    for (uint i = 0u; i < 8u; i++) {
+        uint idx = (base + i * PROBE_STEP) & mask;
+        uint old = cache[idx].key;                     // s-0535: a plain read first. Every pixel comes through here and nearly all of them only find what is there
+        if (old == 0u) old = atomicCompSwap(cache[idx].key, 0u, key);
+        bool mine = (old == 0u) || (old == key);
+        if (!mine) {
+            uint f = cache[idx].frame;
+            // ages are compared in powers of two: the 16 texels of a tile then agree on the same victim block and stay neighbours in the table (pass_recon relies on it)
+            if (frame > f + 4u && uint(findMSB(frame - f)) + 1u > vAge) { vAge = uint(findMSB(frame - f)) + 1u; vIdx = idx; vKey = old; }
+            if (frame > f && frame - f > 900u) {           // stale entry: reclaim
+                uint o2 = atomicCompSwap(cache[idx].key, old, key);
+                if (o2 == old) {
+                    cache[idx].count = 0u;
+                    cache[idx].rmeta = 0u;
+                    cache[idx].st = uvec4(0u);
+                    mine = true;
+                }
+            }
+        }
+        if (mine) {
+            slot = idx;
+            if (cache[idx].frame == frame) return false;     // somebody else won this texel already
+            uint prev = atomicExchange(cache[idx].frame, frame);
+            return prev != frame;
+        }
+    }
+#ifndef NO_EVICT
+    // s-0535: all probes are taken. A long flight fills the table with places that are out of sight but younger than 900 frames, and the texels that found
+    // no slot (whole 4x4 tiles) stayed black. Replace the one that was not seen for the longest time; what is on screen right now is never evicted.
+    if (vAge > 0u) {
+        uint o2 = atomicCompSwap(cache[vIdx].key, vKey, key);
+        if (o2 == vKey) {
+            cache[vIdx].count = 0u;
+            cache[vIdx].rmeta = 0u;
+            cache[vIdx].st = uvec4(0u);
+        }
+        if (o2 == vKey || o2 == key) {
+            slot = vIdx;
+            return atomicExchange(cache[vIdx].frame, frame) != frame;
+        }
+    }
+#endif
+    slot = 0xFFFFFFFFu;
+    return false;
+}
+
+// Edit invalidation. Java reports block edits as events (ring in the Frame UBO, camera-relative). A texel remembers the last event
+// it has seen in the high half of its count; the frame winner of a texel replays the events it missed: inside `hard` blocks of an
+// edit the history is dropped (the texel's geometry or contact lighting changed), further out up to the event radius and inside the
+// sun's shadow cone behind the edit the history is only shortened, so the EMA re-converges in a few frames instead of ~history frames.
+void applyInvalidation(uint slot, vec3 P) {
+    uint epochNow = ev0.x & 0xFFFFu;
+    uint c = cache[slot].count;
+    uint seen = c >> 16;
+    if (seen == epochNow) return;
+    uint cnt = c & CNT_MASK;
+    uint rm = cache[slot].rmeta;
+    uint capAll = 0xFFFFu;
+    uint diff = (epochNow - seen) & 0xFFFFu;
+    if (diff > 32u) {
+        capAll = 12u;                      // more edits than the ring remembers: just shorten every history a bit
+    } else if (cnt > 0u) {
+        bool sunUp = max(lightCol.r, max(lightCol.g, lightCol.b)) > 0.002;
+        for (uint i = 0u; i < diff; i++) {
+            uint s = (seen + i) & 31u;     // event id = seen + 1 + i, ring slot = (id - 1) & 31
+            vec4 a = evA[s];
+            vec4 b = evB[s];
+            vec3 v = P - a.xyz;
+            float d = length(v);
+            if (d < a.w) {
+                float t = clamp((d - b.x) / max(a.w - b.x, 0.01), 0.0, 1.0);
+                capAll = min(capAll, d <= b.x ? 0u : 2u + uint(30.0 * t * t));
+            }
+            if (b.y > 0.0 && sunUp) {
+                float sl = dot(v, -lightDir.xyz);
+                if (sl > 0.0 && sl < b.y && length(v + lightDir.xyz * sl) < 1.0 + 0.03 * sl) capAll = min(capAll, 3u);
+            }
+        }
+    }
+    cnt = min(cnt, capAll);
+    cache[slot].count = (epochNow << 16) | cnt;
+    uint rc = min(rm & 255u, capAll);
+    if (rc != (rm & 255u)) cache[slot].rmeta = (rm & ~255u) | rc;
+}
+
+// Model-space entity texels (s-0445): a texel that moves with its entity sees different lighting every frame, so its history is capped to
+// `code` frames (info bits 16..23 of the quad, 0 = the quad stood still). With TexelAS the history counts paths, so scale by the path budget.
+void entityHistoryCap(uint slot, uint code) {
+    if (code == 0u) return;
+    uint cw = cache[slot].count;
+    uint cnt = cw & CNT_MASK;
+    uint lim = (ad1.x & 1u) != 0u ? code * max(u0.w, 1u) : code;
+    if (cnt > lim) cache[slot].count = (cw & ~CNT_MASK) | min(lim, CNT_MASK);
+    uint rm = cache[slot].rmeta;
+    if ((rm & 255u) > code) cache[slot].rmeta = (rm & ~255u) | code;
+}
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    int W = int(view.z), H = int(view.w);
+    if (p.x >= W || p.y >= H) return;
+    uint idx = uint(p.y * W + p.x);
+
+    vec3 d = camRay(p);
+    Hit h;
+    float lodIn = evB[0].z;           // > 0: far terrain tiles exist and start at this distance
+    bool hit = traceClosestM(vec3(0.0), d, 0.0004, 9000.0, lodIn > 0.0 ? 0x03u : 0xFFu, h);
+    if (lodIn > 0.0 && (!hit || h.t > lodIn * 0.85)) {
+        Hit far;
+        if (traceClosestM(vec3(0.0), d, lodIn * 0.85, hit ? h.t : 9000.0, 0x04u, far)) { h = far; hit = true; }
+    }
+    if (!hit) {
+        pix[idx].k = uvec4(0u);
+        return;
+    }
+    if ((h.info & INFO_ENTITY) != 0u && h.eq == 0u) {
+        // dynamic entity without model-space identity: direct lighting, never enters the texel cache (k.z bit 2 = final colour in alb.rgb)
+        uint rngE = pcg(idx ^ (u0.x * 0x9E3779B9u));
+        vec3 PE = d * h.t;
+        vec3 colE = entityRadiance(h, PE, rngE);
+        Pix e;
+        e.pos = vec4(PE, h.t);
+        e.nrm = vec4(h.n, 0.0);
+        e.alb = vec4(colE, 0.0);
+        e.k = uvec4(0u, 0xFFFFFFFFu, 5u, 0u);
+        e.sn = vec4(h.n, 1.0);
+        e.sp = vec4(0.04, 0.04, 0.04, 1.0);
+        storePix(idx, e);
+        return;
+    }
+    uint key;
+    uint lodBits;
+    vec3 P = snapTexelLod(h, key, lodBits);          // s-0458: lodBits = LOD level + virtual texel offset inside the coarse texel
+    vec3 alb;
+    float em;
+    surfaceOf(h, alb, em);
+
+    vec3 ns = h.n;
+    float ao = 1.0;
+    float alpha = 1.0;
+    vec3 f0c = vec3(0.04);
+    uint metal = 0u;
+    uint sssBits = 0u;
+    bool isEnt = (h.info & INFO_ENTITY) != 0u;      // model-space entity texel: normal texel-cache path; labPBR only for block-atlas geometry (Sable blocks), entity skins have none
+    if ((u1.z & 1u) != 0u && hasLabPbr(h.info)) {
+        Material m = decodePbr(h, alb);
+        ns = m.ns;
+        ao = m.ao;
+        alpha = m.alpha;
+        f0c = m.f0;
+        metal = m.metal ? 2u : 0u;
+        sssBits = m.metal ? 0u : (uint(clamp(m.sss, 0.0, 1.0) * 255.0 + 0.5) << 8u);   // k.z bits 8..15
+    }
+
+    // s-0576: distant water / ice are flat LOD cells; pass C mirrors the environment on them (k.z bit 3 water, bit 5 ice)
+    uint lodMat = (h.info & INFO_FLAT) != 0u && h.n.y > 0.5 ? uint(h.anim) >> 8u : 0u;
+    uint lodMatBit = lodMat == 1u ? 8u : (lodMat == 2u ? 32u : 0u);
+
+    uint slot;
+    bool winner = claimTexel(key, slot);
+    uint want = 0u;                   // s-0535: k.w bits 1..3
+    if (winner && slot != 0xFFFFFFFFu) {
+        applyInvalidation(slot, P);
+        if (isEnt) entityHistoryCap(slot, (h.info >> 16u) & 255u);
+        if (evB[3].z > 0.0) want = wantClass(texelPaths(uintBitsToFloat(cache[slot].st.x), float(cache[slot].count & CNT_MASK), f0.w * max(float(u0.w), 1.0))) << 1;
+    }
+
+    vec3 anP = abs(h.n);
+    uint gridBit = (!isEnt && (h.info & INFO_FLAT) == 0u && max(anP.x, max(anP.y, anP.z)) > 0.995) ? 16u : 0u;      // s-0534: texel lies on the world texel grid (has coplanar neighbours)
+    Pix o;
+    o.pos = vec4(P, h.t);
+    o.nrm = vec4(h.n, 0.0);
+    o.alb = vec4(alb, em);
+    uint tintBit = isEnt || (sec[h.s].nCutout >> 31) != 0u ? 0x10000u : 0u;      // s-0540: k.z bit 16: the sun may come through glass or water here
+    o.k = uvec4(key, slot, 1u | metal | gridBit | sssBits | tintBit | lodMatBit | ((h.info & INFO_CUTOUT) != 0u ? 0x20000u : 0u), (winner ? 1u : 0u) | want | lodBits);   // w: bit 0 frame winner, bits 1..3 wanted paths (wantClass), bits 4..23 LOD (see snapTexelLod)
+    o.sn = vec4(ns, ao);
+    o.sp = vec4(f0c, alpha);
+    storePix(idx, o);
+}

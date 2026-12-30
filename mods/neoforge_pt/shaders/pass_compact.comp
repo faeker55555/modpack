@@ -1,0 +1,40 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_KHR_shader_subgroup_ballot : require
+#extension GL_KHR_shader_subgroup_arithmetic : require
+#include "common.glsl"
+
+// Stream compaction of the texel winners (s-0361). pass_trace only does work for the frame winner of each texel; with one winner per
+// texel most pixels beyond ~24 blocks are not winners, so 8x8 tiles had few live lanes per warp. This pass writes the pixel indices of
+// the live pixels densely (one atomic per subgroup, order = tile order) and pass_trace runs indirectly over that list.
+// -DCOMPACT_ALL lists every in-bounds pixel instead (A/B control: same pass structure, no compaction).
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    int W = int(view.z), H = int(view.w);
+    bool win = false;
+    uint want = 0u;
+    uint idx = 0u;
+    if (p.x < W && p.y < H) {
+        idx = uint(p.y * W + p.x);
+#ifdef COMPACT_ALL
+        win = true;
+#else
+        uvec4 gk = pix[idx].k;
+        win = (gk.z & 1u) != 0u && (gk.w & 1u) != 0u && gk.y != 0xFFFFFFFFu;
+        if (win) want = uint(max(WANT_PATHS[(gk.w >> 1u) & 7u], 1.0 / float(max(ad1.z, 1u))) * 16.0 + 0.5);
+#endif
+    }
+    uvec4 b = subgroupBallot(win);
+    uint cnt = subgroupBallotBitCount(b);
+    uint sumWant = subgroupAdd(want);           // s-0535
+    if (cnt == 0u) return;
+    uint base = 0u;
+    if (subgroupElect()) {
+        base = atomicAdd(winCount, cnt);
+        atomicAdd(winWant, sumWant);
+        atomicMax(winGroups, (base + cnt + 63u) / 64u);
+    }
+    base = subgroupBroadcastFirst(base);
+    if (win) winList[base + subgroupBallotExclusiveBitCount(b)] = idx;
+}

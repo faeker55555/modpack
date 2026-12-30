@@ -1,0 +1,74 @@
+# s-0540: Artem's review of 2026-12-22: stained glass and caustics, same views as before, plus the shafts, a far wall and the water surface from above.
+world tx_rev
+waitsec 3
+rt on
+preset 2
+fps 260
+dynres off
+res 1.0
+hud on
+cmd gamerule doDaylightCycle false
+cmd gamerule doWeatherCycle false
+cmd gamerule doMobSpawning false
+cmd weather clear
+cmd fill 0 -61 0 20 -50 16 stone_bricks hollow
+cmd fill 0 -61 0 20 -61 16 smooth_quartz
+cmd fill 20 -58 2 20 -52 3 red_stained_glass
+cmd fill 20 -58 5 20 -52 6 yellow_stained_glass
+cmd fill 20 -58 8 20 -52 9 lime_stained_glass
+cmd fill 20 -58 11 20 -52 12 light_blue_stained_glass
+cmd fill 20 -58 14 20 -52 14 magenta_stained_glass
+cmd fill 20 -55 2 20 -55 3 orange_stained_glass
+cmd fill 20 -55 8 20 -55 9 cyan_stained_glass
+cmd fill 20 -55 11 20 -55 12 blue_stained_glass
+cmd fill 9 -60 4 9 -52 4 chiseled_stone_bricks
+cmd fill 9 -60 12 9 -52 12 chiseled_stone_bricks
+cmd fill 138 -60 -2 158 -55 18 stone
+cmd fill 140 -60 0 156 -60 16 sand
+cmd fill 140 -59 0 156 -55 16 water
+cmd fill 149 -59 4 150 -58 5 prismarine_bricks
+cmd fill 152 -59 10 152 -57 10 quartz_pillar
+cmd setblock 148 -59 11 brain_coral_block
+cmd setblock 147 -59 7 tube_coral_block
+waitsec 2
+gui off
+cmd time set 1400
+fx glass off
+cmd tp @s 2.5 -60 8.5 -90 14
+waitsec 14
+hud off
+wait 6
+shot glass_off
+hud on
+fx glass on
+waitsec 12
+log --- HALL glass on
+waitsec 6
+hud off
+wait 6
+shot glass_on
+cmd tp @s 5.5 -60 14.5 -125 4
+waitsec 10
+shot glass_shafts
+cmd time set 600
+cmd tp @s 17.5 -60 8.5 90 0
+waitsec 12
+shot glass_wall
+cmd time set 5000
+fx caustics off
+fx glass off
+cmd tp @s 142.5 -58 8.5 -90 12
+waitsec 14
+shot water_off
+fx glass on
+fx caustics on
+waitsec 10
+shot water_on
+cmd tp @s 139.5 -54 8.5 -90 24
+waitsec 10
+shot water_top_on
+fx caustics off
+waitsec 3
+shot water_top_off
+fx caustics on
+quit

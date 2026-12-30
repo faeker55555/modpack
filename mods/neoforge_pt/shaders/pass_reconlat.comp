@@ -1,0 +1,5 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#define TRACE_1D
+#include "common.glsl"
+#include "latent_body.glsl"

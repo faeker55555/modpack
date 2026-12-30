@@ -1,0 +1,44 @@
+modLoader = "javafml"
+loaderVersion = "[1,)"
+license = "MIT"
+
+[[mods]]
+modId = "texelrt"
+version = "0.1.0"
+displayName = "TexelRT"
+description = '''
+Texel-sampled hardware path tracer. Real world geometry in Vulkan acceleration structures traversed by the
+RT cores (VK_KHR_ray_query), per-texel world-space irradiance cache, Rust helper process for multithreaded
+geometry packing and BVH. Client only. Prototype.
+'''
+
+[[mixins]]
+config = "texelrt.mixins.json"
+
+[[dependencies.texelrt]]
+modId = "neoforge"
+type = "required"
+versionRange = "[21.1.0,)"
+ordering = "NONE"
+side = "CLIENT"
+
+[[dependencies.texelrt]]
+modId = "minecraft"
+type = "required"
+versionRange = "[1.21.1]"
+ordering = "NONE"
+side = "CLIENT"
+
+[[dependencies.texelrt]]
+modId = "flywheel"
+type = "optional"
+versionRange = "[1.0,)"
+ordering = "AFTER"
+side = "CLIENT"
+
+[[dependencies.texelrt]]
+modId = "create"
+type = "optional"
+versionRange = "[6.0,)"
+ordering = "AFTER"
+side = "CLIENT"

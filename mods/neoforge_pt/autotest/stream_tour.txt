@@ -1,0 +1,39 @@
+# s-0535: smoothness while the world streams in. Quality preset, real forest (seed 1234): stand, glide, fast flight, quick turns, teleport.
+worldn tx_rtx
+waitsec 4
+rt on
+fps 260
+hud on
+cmd gamerule doDaylightCycle false
+cmd gamerule doWeatherCycle false
+cmd gamerule doMobSpawning false
+cmd weather clear
+cmd time set 5000
+preset 2
+gobiome minecraft:forest 200 4
+mark
+log --- arrive
+waitsec 25
+log --- forest still
+waitsec 6
+log --- forest glide
+glide 0.28 0.05 1.2 9
+tpback
+waitsec 4
+log --- forest fast flight
+glide 0.9 0 0 14
+log --- forest quick turns
+glide 0 0 9 5
+log --- after flight
+waitsec 3
+hud off
+wait 5
+shot stream_forest
+hud on
+gobiome minecraft:plains 215 6
+log --- teleport to village
+waitsec 12
+hud off
+wait 5
+shot stream_village
+quit

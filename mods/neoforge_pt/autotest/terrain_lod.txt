@@ -1,0 +1,65 @@
+# s-0459: in-game autotest of the terrain LOD (far chunks drawn from the saved region files) + landscape frames with the path tracer on.
+# run: Xvfb :99 -screen 0 1280x720x24 +extension GLX &   then
+#      DISPLAY_OVERRIDE=:99 MC_JVM="-Dtexelrt.autotestMax=1500" ./mcrun.sh start rt autotest/terrain_lod.txt
+# Scene: NORMAL world (seed 1234), render distance 8 chunks (MC_RD), chunks within 44 of spawn generated up front, camera 150 blocks up.
+worldn tx_lod_s0459c
+waitsec 3
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd gamerule doWeatherCycle false
+cmd weather clear
+rt off
+dynres off
+findview 3000
+tpview 0 8
+waitsec 8
+pregen 44
+cmd save-all flush
+waitsec 8
+findview 350
+tpview 0 8
+waitsec 4
+stat
+shot a0_vanilla_rd8
+rt on
+lod off
+res 0.75
+waitsec 12
+shot a1_rt_lod_off
+lod on
+waitlod 120
+waitsec 12
+lodstat
+shot b1_rt_lod_south
+tpview 90 8
+waitlod 60
+waitsec 10
+shot b2_rt_lod_west
+tpview 180 8
+waitlod 60
+waitsec 10
+shot b3_rt_lod_north
+tpview 270 8
+waitlod 60
+waitsec 10
+shot b4_rt_lod_east
+lodstat
+# a lower viewpoint at the edge of the generated area looking over it, and the texel-id debug view of the flat cells
+tpview 45 -2
+waitlod 60
+waitsec 12
+shot c1_rt_lod_low
+view 3
+waitsec 3
+shot c2_rt_lod_texelids
+view 9
+# automatic resolution switch: ON adapts the internal size, OFF keeps render.resolutionScale
+dynres on
+waitsec 14
+log dynres on (perf lines show the scale moving under load)
+dynres off
+waitsec 12
+log dynres off (scale must stay at resolutionScale)
+lodstat
+quit

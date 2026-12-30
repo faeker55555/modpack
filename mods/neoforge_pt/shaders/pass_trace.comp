@@ -1,0 +1,339 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#define TRACE_1D
+#include "common.glsl"
+
+// Pass B: the frame winner of each texel traces diffuse paths starting at the texel CENTRE (not at the pixel hit). The rng is seeded
+// from the texel id + frame, so every pixel/texel pair is independent of screen position. Result = cosine-weighted average incoming
+// INDIRECT radiance E plus the sun visibility of the texel, blended into the world-space texel cache (the sun's cosine term is applied
+// per pixel in the resolve pass so normal-mapped surfaces light correctly).
+//
+// TexelAS (adaptive sampler, ad1.x bit 0; design and literature in docs/SAMPLER_RESEARCH.md). Instead of a fixed number of paths per
+// texel and frame, every winner texel decides how many paths it needs this frame:
+//   * it keeps an estimate nu2 of the relative per-path variance of its own estimate (EMA, with a unit-variance prior so a lucky dark
+//     run of paths cannot fake convergence) and the effective number of paths n in its history;
+//   * required n_req = nu2 / target^2 (target = relative standard error, ad0.z), limited to 75% of the history capacity;
+//   * deficit = n_req - n  ->  paths this frame = clamp(deficit / horizon, 1, maxPaths); fresh or invalidated texels start with maxPaths;
+//     converged texels trace NOTHING except a probe path with probability 1/probePeriod;
+//   * stochastic rounding of the fractional rate keeps it unbiased, and ad0.y (CPU governor) scales the whole budget;
+//   * history ages by CHANGE, not by time: n is multiplied by exp(-drift) where the drift clock only advances when the sun / sky / light
+//     settings move. A static scene never ages, so looking away and back finds the texels still converged;
+//   * every traced batch is z-tested against the cached mean. Two consecutive outliers of the same sign (or one huge one) mean the light
+//     around the texel really changed (door opened, lamp switched, mob with a light...) and the history is cut to a few paths.
+// No spatial filtering, no screen-space history, no network: the only things reused are the texel's own samples.
+//
+// Multiple importance sampling (u2.x bit 0): at every path vertex (the texel itself included) the estimator combines two strategies
+// with the power heuristic
+//   * light sampling   - lightNEE(): one point on an emissive triangle (lava, torches, glowstone, ...) chosen from the
+//                        camera-weighted light CDF, shadow-ray tested; sunNEE(): a point in the sun cone
+//   * cosine sampling  - the path's own next ray; when it hits an emissive triangle / the sun disc its emission is
+//                        weighted by bsdfHitWeight() / the sun-cone weight below
+// With MIS off only cosine sampling counts emission (the old behaviour, handy as an unbiased reference).
+
+void main() {
+    uint tid = gl_GlobalInvocationID.x;
+    if (tid >= winCount) return;
+    uint idx = winList[tid];
+    int W = int(view.z), H = int(view.w);
+    ivec2 p = ivec2(int(idx % uint(W)), int(idx / uint(W)));
+    uvec4 gk = pix[idx].k;       // 16 B first: most threads (non-winners, sky, converged neighbours) leave here without touching the other 80 B
+    if ((gk.z & 1u) == 0u || (gk.w & 1u) == 0u || gk.y == 0xFFFFFFFFu) return;
+    Pix g = loadPix(idx);
+
+    uint key = g.k.x;
+    uint slot = g.k.y;
+    if (cache[slot].key != key) return;
+    uint rng = pcg(key ^ (u0.x * 0x9E3779B9u));
+    vec3 P = g.pos.xyz;
+    vec3 N = g.nrm.xyz;
+    int sppCfg = int(u0.w);
+    int maxBounce = int(u0.z);
+    float emisScale = f0.y;
+    bool mis = (u2.x & 1u) != 0u;
+    bool nee = lightMisActive();
+    bool cells = cellsOn() && (u2.x & 64u) == 0u;     // s-0534 radiance cells (RGB paths only)
+    bool spectral = (u2.x & 64u) != 0u;       // s-0374: wavelength-based GI paths (config render.spectral)
+
+    // ---- how many paths does this texel need this frame?
+    bool adaptive = (ad1.x & 1u) != 0u;
+    uint cw = cache[slot].count;
+    uint cnt = cw & CNT_MASK;
+    uvec4 st = cache[slot].st;
+    float capN = adaptive ? f0.w * float(sppCfg) : f0.w;     // history capacity: paths (adaptive) or frames (fixed spp)
+    float nEff = float(cnt);
+    float nu2 = uintBitsToFloat(st.x);
+    int spp = sppCfg;
+    if (adaptive) {
+        float dc = ad0.x - uintBitsToFloat(st.w);
+        dc -= 4096.0 * floor(dc * (1.0 / 4096.0) + 0.5);       // wrap-safe difference of the drift clock
+        if (dc > 0.0 && cnt > 0u) nEff *= exp(-dc);            // change-driven aging
+        float sppF = texelPaths(nu2, cnt == 0u ? 0.0 : max(nEff, 1e-3), capN) * ad0.y;
+        // s-0535: every winner's wish is known before the first ray (winWant), so a frame full of new texels (fast turn, teleport, chunks popping in) is cut to
+        // the budget at once instead of one frame late. New texels always get one path: the reconstruction needs something to work with.
+        if (evB[3].z > 0.0) sppF *= min(1.0, evB[3].z / max(float(winWant) * (1.0 / 16.0) * ad0.y, 1.0));
+        if (cnt == 0u) sppF = max(sppF, 1.0);
+        spp = min(int(sppF) + (rnd(rng) < fract(sppF) ? 1 : 0), int(ad1.y));
+    }
+
+    if (spp > 0) {
+        // Texel light reservoirs (spatial reuse, u2.x bit 5): gather the texel's own reservoir and those of up to 2 coplanar neighbouring texels.
+        // Neighbours are found through the g-buffer only to name texels; their light samples live in the world-space cache (RsvBuf), nothing is filtered.
+        bool rs = (u2.x & 32u) != 0u && nee;
+        Rsv rLast;
+        rLast.M = 0.0;
+        g_nin = 0;
+        if (rs) {
+            Rsv t;
+            if (cnt > 0u && rsvLoad(slot, key, t)) { t.q += P; g_rin[g_nin++] = t; }
+            for (int k = 0; k < 2; k++) {
+                float ang = rnd(rng) * 6.2831853;
+                float rad = 1.5 + 5.0 * rnd(rng);
+                ivec2 q = p + ivec2(round(vec2(cos(ang), sin(ang)) * rad));
+                if (q.x < 0 || q.y < 0 || q.x >= W || q.y >= H || q == p) continue;
+                uint ni = uint(q.y * W + q.x);
+                uvec4 nk = pix[ni].k;
+                if ((nk.z & 1u) == 0u || nk.y == 0xFFFFFFFFu || nk.y == slot) continue;
+                if (cache[nk.y].key != nk.x) continue;
+                vec3 pn = pix[ni].pos.xyz;
+                vec3 dp = pn - P;
+                if (dot(octDec32(pix[ni].nrm), N) < 0.9 || abs(dot(N, dp)) > 0.05 || dot(dp, dp) > 1.0) continue;
+                if (rsvLoad(nk.y, nk.x, t)) { t.q += pn; g_rin[g_nin++] = t; }
+            }
+        }
+        vec3 sunC = lightCol.rgb * max(dot(N, lightDir.xyz), 0.0);
+        vec3 sum = vec3(0.0);
+        float vis = 0.0;
+        bool tinted = (fx.x & 1u) != 0u && (g.k.z & 0x10000u) != 0u;       // s-0540: see packTint()
+        vec3 tintSum = vec3(0.0);
+        float sl = 0.0, sl2 = 0.0;
+        for (int s = 0; s < spp; s++) {
+            vec3 Lsun;
+            float v = sunVisL(P, N, rng, Lsun);  // direct sun at the texel itself (shaded in the resolve pass)
+            vis += v;
+            if (tinted && v > 0.0) { bool gl; tintSum += sunFilterL(P, N, Lsun, 1u, gl); }
+            vec3 L = vec3(0.0);
+            vec3 o = P + N * 0.002;
+            if (rs) { Rsv sr; L += rsvNEE(P, N, rng, sr) * (1.0 / PI); rLast = sr; }   // resampled light sample (no MIS: see wb below)
+            else if (nee) L += lightNEE(P, N, rng) * (1.0 / PI);      // emissive light seen directly from the texel
+            vec3 dir = cosSample(N, rng);
+            float pb = max(dot(dir, N), 1e-4) * (1.0 / PI);      // pdf of the cosine sample just drawn
+            vec3 thr = vec3(1.0);
+            // s-0374 spectral mode: from the first bounce on, the path carries 4 wavelengths (thrS / Ls); everything before is a pure
+            // illuminant term at the texel (no reflectance product yet) and stays RGB. Ls is projected back to RGB after the loop.
+            vec4 thrS = vec4(1.0), Ls = vec4(0.0);
+            if (spectral) g_lam = specWavelengths(rng);
+            if (cells) {
+                // s-0534: paths end in the radiance cells. Vertices that were sampled completely are remembered (up to 2) so that everything found
+                // further down the path is credited to their cells as well.
+                int vs[2] = int[2](-1, -1);
+                vec3 ve[2] = vec3[2](vec3(0.0), vec3(0.0));
+                vec3 vt[2] = vec3[2](vec3(1.0), vec3(1.0));
+                float vv[2] = float[2](0.0, 0.0);
+                int nv = 0;
+                for (int b = 0; b < maxBounce; b++) {
+                    Hit h;
+                    vec3 X;
+                    bool done = true;
+                    if (!traceClosest(o, dir, 512.0, h)) X = skyRadiance(dir);
+                    else if ((h.info & INFO_ENTITY) != 0u) X = entityBounce(h, o + dir * h.t, rng);
+                    else {
+                        uint hk;
+                        vec3 hp = snapTexel(h, hk);
+                        vec3 alb;
+                        float em;
+                        surfaceOf(h, alb, em);
+                        float wb = nee ? ((rs && b == 0) ? (h.lw > 0.0 ? 0.0 : 1.0) : bsdfHitWeight(h, dir, pb)) : 1.0;
+                        X = alb * (em * emisScale * wb);
+                        float ndl = max(dot(h.n, lightDir.xyz), 0.0);
+                        int c = rcFind(rcKey(h));
+                        float cn = c >= 0 ? rcell[c].n : 0.0;
+                        if (cn >= RC_MIN && rnd(rng) >= clamp(48.0 / cn, 0.06, 1.0)) {
+                            vec4 r = rcell[c].rad;
+                            X += alb * (r.rgb + sunLit(hp, h.n, r.w, h.s));        // s-0537: coloured by glass / water on the way
+                        } else {
+                            float sv = ndl > 0.0 ? sunVis(hp, h.n, rng) : 0.0;
+                            vec3 ln = nee ? lightNEE(hp, h.n, rng) * (1.0 / PI) : vec3(0.0);
+                            X += alb * (ln + sunLit(hp, h.n, sv, h.s));
+                            L += thr * X;
+                            for (int j = 0; j < nv; j++) { ve[j] += vt[j] * X; vt[j] *= alb; }
+                            if (nv < 2) { vs[nv] = c; ve[nv] = ln; vv[nv] = sv; nv++; }
+                            thr *= alb;
+                            if (b >= 2) {
+                                float q = clamp(max(thr.r, max(thr.g, thr.b)), 0.1, 0.95);
+                                if (rnd(rng) > q) break;
+                                thr /= q;
+                                for (int j = 0; j < nv; j++) vt[j] /= q;
+                            }
+                            o = hp + h.n * 0.002;
+                            dir = cosSample(h.n, rng);
+                            pb = max(dot(dir, h.n), 1e-4) * (1.0 / PI);
+                            done = false;
+                        }
+                    }
+                    if (done) {
+                        L += thr * X;
+                        for (int j = 0; j < nv; j++) ve[j] += vt[j] * X;
+                        break;
+                    }
+                }
+                for (int j = 0; j < nv; j++) rcAdd(vs[j], ve[j], vv[j], rng);
+            } else
+            for (int b = 0; b < maxBounce; b++) {
+                Hit h;
+                if (!traceClosest(o, dir, 512.0, h)) {
+                    if (spectral) Ls += thrS * sp(skyRadiance(dir)); else L += thr * skyRadiance(dir);
+                    if (mis && b >= 1 && dot(dir, lightDir.xyz) > SUN_COS) {
+                        // sun disc reached by cosine sampling (b >= 1: the vertex before it did sun NEE; b = 0 is the cached direct term)
+                        float pl = 1.0 / SUN_OMEGA;
+                        vec3 sd = (PI * lightCol.rgb / SUN_OMEGA) * (pb * pb / (pb * pb + pl * pl));
+                        if (spectral) Ls += thrS * sp(sd); else L += thr * sd;
+                    }
+                    break;
+                }
+                if ((h.info & INFO_ENTITY) != 0u) {      // mobs: direct lighting, ends the path
+                    vec3 er = entityBounce(h, o + dir * h.t, rng);
+                    if (spectral) Ls += thrS * sp(er); else L += thr * er;
+                    break;
+                }
+                uint hk;
+                vec3 hp = snapTexel(h, hk);      // shade the bounce at ITS texel centre as well
+                vec3 alb;
+                float em;
+                surfaceOf(h, alb, em);
+                float wb = nee ? ((rs && b == 0) ? (h.lw > 0.0 ? 0.0 : 1.0) : bsdfHitWeight(h, dir, pb)) : 1.0;   // texel vertex with reservoir NEE: listed emitters are covered by the light sample alone
+                vec3 direct = sunNEE(hp, h.n, rng);
+                if (nee) direct += lightNEE(hp, h.n, rng) * (1.0 / PI);
+                if (spectral) {
+                    vec4 aS = min(sp(alb), vec4(1.0));
+                    Ls += thrS * aS * (em * emisScale * wb);
+                    Ls += thrS * aS * sp(direct);
+                    thrS *= aS;
+                    if (b >= 2) {
+                        float q = clamp(max(max(thrS.x, thrS.y), max(thrS.z, thrS.w)), 0.1, 0.95);
+                        if (rnd(rng) > q) break;
+                        thrS /= q;
+                    }
+                } else {
+                    L += thr * alb * (em * emisScale) * wb;
+                    L += thr * alb * direct;
+                    thr *= alb;
+                    if (b >= 2) {
+                        float q = clamp(max(thr.r, max(thr.g, thr.b)), 0.1, 0.95);
+                        if (rnd(rng) > q) break;
+                        thr /= q;
+                    }
+                }
+                o = hp + h.n * 0.002;
+                dir = cosSample(h.n, rng);
+                pb = max(dot(dir, h.n), 1e-4) * (1.0 / PI);
+            }
+            if (spectral) L += specToRGB(Ls, g_lam);
+            L = min(L, vec3(24.0));
+            sum += L;
+            float li = noiseLum(L + sunC * v);   // what the pixel will roughly see from this one path (indirect + sun term)
+            sl += li;
+            sl2 += li * li;
+        }
+        if (rs) rsvStore(slot, key, P, rLast);
+        float inv = 1.0 / float(spp);
+        vec4 E = vec4(sum * inv, vis * inv);
+        vec4 old = cache[slot].rad;
+
+        float unit = adaptive ? float(spp) : 1.0;
+        float nNew = min(nEff + unit, capN);
+        float wt = unit / nNew;
+        uint susp = 0u;
+        float nuNew = nu2;
+        if (adaptive) {
+            float mF = sl * inv;
+            float eps = tasDarkFloor();
+            float muOld = cnt == 0u ? mF : noiseLum(old.rgb + sunC * old.w);
+            // per-path variance of this batch around the cached mean (relative to what is visible); one fresh path has no estimate -> prior 1
+            float d2 = cnt == 0u ? (spp > 1 ? max((sl2 - float(spp) * mF * mF) / float(spp - 1), 0.0) : -1.0)
+                                 : max(sl2 * inv - 2.0 * muOld * mF + muOld * muOld, 0.0);
+            float den = (muOld + eps) * (muOld + eps);
+            float rel = d2 < 0.0 ? 1.0 : d2 / den;
+            nuNew = cnt == 0u ? rel : mix(nu2, rel, wt);
+            if (cnt > 0u) {
+                float sd = sqrt(tasVarEff(nu2, nEff) / float(spp)) * (muOld + eps);
+                float z = abs(mF - muOld) / max(sd, 1e-6);
+                uint sg = mF > muOld ? 1u : 2u;
+                susp = st.y & 255u;
+                if (z > ad0.w) {
+                    if (susp == sg || z > 3.0 * ad0.w) {      // confirmed change: forget most of the history
+                        nEff = min(nEff, 3.0);
+                        nNew = min(nEff + unit, capN);
+                        wt = unit / nNew;
+                        nuNew = max(nuNew, 0.5);
+                        susp = 0u;
+                    } else susp = sg;
+                } else susp = 0u;
+            }
+            nuNew = clamp(nuNew, 0.0, 64.0);
+        }
+        cache[slot].rad = cnt == 0u ? E : mix(old, E, wt);
+        uint cn = adaptive ? uint(floor(nNew + rnd(rng) * 0.999)) : min(cnt + 1u, 65535u);
+        cache[slot].count = (cw & ~CNT_MASK) | clamp(cn, 1u, 65535u);
+        if (adaptive) cache[slot].st = uvec4(floatBitsToUint(nuNew), susp | (st.y & ~255u), (u0.x << 4u) | uint(min(spp, 15)), floatBitsToUint(ad0.x));
+
+        // ---- labPBR subsurface scattering: sun light crossing the thin layer from behind. Only texels that have SSS AND face away
+        // from the sun pay for the extra ray (one per traced texel and frame, EMA'd like everything else); everything else stores 0.
+        bool sssT = ((g.k.z >> 8u) & 255u) != 0u;
+        float ndlT = dot(N, lightDir.xyz);
+        float rw = cache[slot].refl.w;
+        if (tinted && ndlT > (sssT ? 0.2 : 0.0)) {
+            bool have = cnt > 0u && tintTagged(rw);
+            if (have || cnt == 0u) cache[slot].refl.w = packTint(have ? mix(unpackTintSum(rw), tintSum * inv, wt) : tintSum * inv, rng);
+            else if (vis > 0.0) cache[slot].refl.w = packTint(tintSum / vis * cache[slot].rad.w, rng);        // the texel has a history from before the glass
+        } else if (sssT) {
+            vec3 bv = vec3(0.0);
+            if (max(lightCol.r, max(lightCol.g, lightCol.b)) > 0.002) {
+                if ((g.k.z & 0x20000u) != 0u) {                       // thin sheet (cutout leaves / plants)
+                    if (ndlT < 0.2) bv = vec3(sssSunVis(P, N, rng));
+                } else {                                              // solid block: random walk; more walks while the texel is young
+                    int walks = cnt < 32u ? 8 : 2;
+                    float amt = float((g.k.z >> 8u) & 255u) * (1.0 / 255.0);
+                    for (int i = 0; i < walks; i++) bv += sssWalk(P, N, g.alb.rgb, amt, rng);
+                    bv /= float(walks);
+                }
+            }
+            cache[slot].refl.w = packSss(cnt == 0u || tintTagged(rw) ? bv : mix(unpackTintSum(rw), bv, wt), rng);
+        } else if (tintTagged(rw)) cache[slot].refl.w = 0.0;        // a recycled slot still holds the glass colour of the texel that lived here before
+    }
+
+    // ---- glossy reflection history (texel-perfect reflections): one reflection ray per texel and frame, from the texel
+    // centre with the texel's own view vector, accumulated into cache[slot].refl exactly like the diffuse term. The history
+    // length is cut when the view direction has moved since the stored sample (sharper surfaces tolerate less motion).
+    // It runs for every winner texel, also when TexelAS skipped the diffuse paths: the mirror image depends on the view.
+    if ((u1.z & 1u) != 0u && (u1.z & 2u) != 0u && f1.z > 0.0) {
+        float alpha = g.sp.w;
+        bool metal = (g.k.z & 2u) != 0u;
+        if (alpha < 0.35 && (metal || alpha < 0.9)) {
+            vec3 Ns = g.sn.xyz;
+            vec3 V = normalize(-P);
+            uint rr = pcg(key ^ (u0.x * 0x9E3779B9u));       // same seed the old per-frame resolve ray used
+            vec3 R = reflect(-V, Ns);
+            if (alpha > 0.004) R = normalize(mix(R, cosSample(R, rr), min(alpha * 1.6, 0.85)));
+            float below = dot(R, N) - 0.02;
+            if (below < 0.0) R = normalize(R - N * below);
+            vec3 ro = P + N * 0.003;
+            Hit rh;
+            vec3 env;
+            if (traceMirror(ro, R, 256.0, rh)) env = radianceAt(rh, R, ro);
+            else env = skyRadiance(R);
+            env = min(env, vec3(24.0));
+
+            uint rm = cache[slot].rmeta;
+            uint rc = rm & 255u;
+            float keep = 0.0;
+            if (rc > 0u) {
+                float ang = acos(clamp(dot(octDecode24(rm >> 8), V), -1.0, 1.0));
+                keep = exp(-ang / (0.012 + 0.5 * alpha));
+            }
+            float rn = min(float(rc) * keep + 1.0, min(f0.w, 255.0));
+            vec3 prev = cache[slot].refl.rgb;
+            cache[slot].refl.rgb = rc > 0u ? mix(prev, env, 1.0 / rn) : env;
+            cache[slot].rmeta = min(uint(rn + 0.5), 255u) | (octEncode24(V) << 8);
+        }
+    }
+}

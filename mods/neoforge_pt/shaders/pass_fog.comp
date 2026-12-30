@@ -1,0 +1,111 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#define TRACE_1D
+#include "common.glsl"
+
+// s-0534 froxel fog (u2.x bit 13 = 8192, FrameParams.fogFroxels). The old resolve pass marched the fog for EVERY pixel (10 steps x hash reads: ~4 ms at 1080p).
+// Here one ray per cell of a fixed FROX_W x FROX_H grid marches FROX_D slices once, reading and refreshing the same world-space fog cells, and stores the light
+// scattered so far + transmittance at every slice end. Pixels then do one interpolated lookup (fogLookup in common.glsl), so the cost no longer grows with the
+// resolution. The cells live in world space and are averaged over time, so shafts stand still when the camera moves.
+uint fogHash2(ivec3 c, uint L) {
+    uint h = uint(c.x) * 0x8DA6B343u ^ uint(c.y) * 0xD8163841u ^ uint(c.z) * 0xCB1AB31Fu ^ L * 0x9E3779B9u;
+    h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12; h *= 0x297A2D39u; h ^= h >> 15;
+    return h;
+}
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= uint(FROX_W * FROX_H)) return;
+    ivec2 c = ivec2(int(i) % FROX_W, int(i) / FROX_W);
+    vec2 uv = (vec2(c) + 0.5) / vec2(float(FROX_W), float(FROX_H));
+    vec2 ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    vec3 d = normalize(camFwd.xyz + camRight.xyz * (ndc.x * view.x * view.y) + camUp.xyz * (ndc.y * view.x));
+    uint rng = pcg(i ^ (u0.x * 0x9E3779B9u));
+    // farthest surface seen through this froxel column (5 g-buffer taps): no refresh rays are spent behind it
+    float tmax = 0.0;
+    vec2 px = vec2(view.z, view.w) / vec2(float(FROX_W), float(FROX_H));
+    const vec2 O[5] = vec2[5](vec2(0.5), vec2(0.1, 0.1), vec2(0.9, 0.1), vec2(0.1, 0.9), vec2(0.9, 0.9));
+    for (int k = 0; k < 5; k++) {
+        ivec2 q = clamp(ivec2((vec2(c) + O[k]) * px), ivec2(0), ivec2(view.zw) - 1);
+        uint pi = uint(q.y * int(view.z) + q.x);
+        tmax = max(tmax, (pix[pi].k.z & 1u) != 0u ? pix[pi].pos.w : 96.0);
+    }
+    float dens0 = f2.x, caveMul = f2.y, baseY = f2.z, camY = f2.w;
+    float g = 0.55, cs = dot(d, lightDir.xyz);
+    float phase = (1.0 - g * g) / (4.0 * PI * pow(max(1.0 + g * g - 2.0 * g * cs, 1e-3), 1.5));
+    vec3 skyAmb = skyRadiance(vec3(0.0, 1.0, 0.0)) * 0.5;
+    const vec3 caveAmb = vec3(0.010, 0.014, 0.024);
+    bool haveSun = max(lightCol.r, max(lightCol.g, lightCol.b)) > 0.002 && lightDir.y > 0.0;
+    vec3 sunTerm = lightCol.rgb * (PI * phase);
+    ivec3 camI = ivec3(int(u2.z), int(f3.w), int(u2.w));
+    float dith = fract(52.9829189 * fract(0.06711056 * float(c.x) + 0.00583715 * float(c.y)));      // fixed per column: hides the cell size steps without flicker
+    vec3 acc = vec3(0.0);
+    float T = 1.0, t0 = 0.0;
+    float openI = 1.0, sunI = haveSun ? 1.0 : 0.0;
+    vec3 ltI = vec3(0.0);
+    for (int k = 0; k < FROX_D; k++) {
+        float t1 = froxEnd(k), dt = t1 - t0, t = 0.5 * (t0 + t1);
+        vec3 Pf = d * t;
+        int L = clamp(int(floor(log2(max(t, 8.0) * 0.125) + dith * 0.6)), 0, 6);
+        uint Lu = uint(L);
+        ivec3 cb = camI >> L;
+        vec3 u = (vec3(camI - (cb << L)) + f3.xyz + Pf) / float(1 << L) - 0.5;
+        vec3 fl = floor(u);
+        vec3 fr = u - fl;
+        ivec3 i0 = cb + ivec3(fl);
+        if (t0 <= tmax + 0.5) {
+            ivec3 nc = i0 + ivec3(step(vec3(0.5), fr));
+            uint nh = fogHash2(nc, Lu);
+            uint ni = nh & FOG_MASK, nk = nh | 1u;
+            FogCell cur = fog[ni];
+            bool valid = cur.key == nk && (u0.x - cur.stamp) < 400u;
+            float cnt = valid ? cur.lt.w : 0.0;
+            if (t < tmax && (!valid || cnt < 16.0 || (u0.x - cur.stamp) >= 8u || rnd(rng) < 0.04)) {
+                vec3 q = d * (t0 + dt * rnd(rng));           // anywhere in the slice: averages the cell
+                q = min(length(q), tmax * 0.995) * d;
+                bool open = !occluded(q, vec3(0.0, 1.0, 0.0), 64.0);
+                float sv = 0.0;
+                if (haveSun && (open || lightDir.y < 0.35)) sv = occluded(q, lightDir.xyz, 1000.0) ? 0.0 : 1.0;
+                vec3 Ls = vec3(0.0);
+                if (lhead.x > 0u) {
+                    vec3 wi, Le;
+                    float dist, pdfW;
+                    if (sampleLight(q, rng, wi, dist, Le, pdfW) && !occluded(q, wi, dist * 0.998 - 0.01)) Ls = min(Le / (4.0 * PI * pdfW), vec3(6.0)) * 0.55;
+                }
+                float a = valid ? max(1.0 / (cnt + 1.0), 1.0 / 96.0) : 1.0;
+                FogCell n;
+                n.key = nk;
+                n.stamp = u0.x;
+                n.open = valid ? mix(cur.open, open ? 1.0 : 0.0, a) : (open ? 1.0 : 0.0);
+                n.sun = valid ? mix(cur.sun, sv, a) : sv;
+                n.lt = vec4(valid ? mix(cur.lt.rgb, Ls, a) : Ls, min(cnt + 1.0, 96.0));
+                fog[ni] = n;
+            }
+            float ws = 0.0, oA = 0.0, sA = 0.0;
+            vec3 lA = vec3(0.0);
+            for (int j = 0; j < 8; j++) {
+                ivec3 o = ivec3(j & 1, (j >> 1) & 1, (j >> 2) & 1);
+                float w = ((o.x != 0) ? fr.x : 1.0 - fr.x) * ((o.y != 0) ? fr.y : 1.0 - fr.y) * ((o.z != 0) ? fr.z : 1.0 - fr.z);
+                if (w < 0.02) continue;
+                uint ch = fogHash2(i0 + o, Lu);
+                FogCell fc = fog[ch & FOG_MASK];
+                if (fc.key != (ch | 1u) || (u0.x - fc.stamp) >= 400u) continue;
+                ws += w; oA += w * fc.open; sA += w * fc.sun; lA += w * fc.lt.rgb;
+            }
+            if (ws > 0.05) { openI = oA / ws; sunI = sA / ws; ltI = lA / ws; }       // otherwise keep the previous slice's values
+        }
+        float sigma = mix(dens0 * caveMul, dens0 * exp(-max(camY + Pf.y - baseY, 0.0) * 0.06), openI);
+        float tr = exp(-sigma * dt);
+        vec3 sunC = sunTerm * sunI;
+        if (fx.y != 0u && haveSun && sunI > 0.02 && t < 56.0 && t0 <= tmax) {       // s-0540: a shaft behind stained glass has the colour of its pane; air that only borders a shaft gets no white rest
+            bool gl;
+            vec3 f = sunFilterL(Pf, vec3(0.0), lightDir.xyz, 1u, gl);
+            if (gl) sunC *= f;
+            else if (occluded(Pf, lightDir.xyz, 256.0)) sunC = vec3(0.0);
+        }
+        vec3 S = mix(caveAmb, skyAmb, openI) + sunC + ltI;
+        acc += T * (1.0 - tr) * 0.9 * min(S, vec3(30.0));
+        T *= tr;
+        frox[(k * FROX_H + c.y) * FROX_W + c.x] = vec4(acc, T);
+        t0 = t1;
+    }
+}

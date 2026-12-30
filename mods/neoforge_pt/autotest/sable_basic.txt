@@ -1,0 +1,29 @@
+# Create kinetics + Flywheel + Sable sub-level, vanilla vs path-traced screenshots (run: ./mcrun.sh test aero)
+world
+waitsec 3
+cmd gamemode creative
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd tp @s 2 -57 0 0 15
+# a platform with a Create kinetic setup, then assemble it into a Sable sub-level
+cmd fill 0 -56 8 6 -56 14 minecraft:stone_bricks
+cmd setblock 3 -55 11 create:creative_motor[facing=up]
+cmd setblock 3 -54 11 create:shaft[axis=y]
+cmd setblock 3 -53 11 create:large_cogwheel[axis=y]
+cmd setblock 1 -55 9 minecraft:oak_log
+cmd setblock 5 -55 13 minecraft:chest
+cmd setblock 5 -55 9 create:mechanical_press
+cmd sable assemble area 0 -56 8 6 -53 14
+waitsec 2
+stat
+rt off
+waitsec 1
+shot sable_vanilla
+rt on
+waitsec 8
+shot sable_rt
+stat
+view 3
+waitsec 2
+shot sable_rt_texelids
+quit

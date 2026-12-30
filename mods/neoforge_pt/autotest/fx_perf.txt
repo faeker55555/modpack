@@ -1,0 +1,91 @@
+# s-0538: frame cost in a real forest (normal world, seed 1234, render distance 12), A B C D A B C D so that warming up and drift cannot decide it; then pictures.
+worldn tx_rtx3
+waitsec 4
+rt on
+preset 2
+fps 260
+hud on
+dynres off
+res 1.0
+cmd gamerule doDaylightCycle false
+cmd gamerule doWeatherCycle false
+cmd gamerule doMobSpawning false
+cmd weather clear
+cmd time set 3500
+vista minecraft:forest 26 4
+mark
+waitsec 55
+fx share off
+fx overlay off
+fx glass off
+fx held off
+fx override off
+waitsec 2
+log --- A1 before: host copy, vanilla world below, no overlay, no new effects
+waitsec 8
+fx share on
+waitsec 2
+log --- B1 + zero-copy
+waitsec 8
+fx overlay on
+fx glass on
+fx held on
+waitsec 2
+log --- C1 + overlay and effects
+waitsec 8
+fx override on
+waitsec 2
+log --- D1 + full override = the new default
+waitsec 8
+fx share off
+fx overlay off
+fx glass off
+fx held off
+fx override off
+waitsec 2
+log --- A2 before: host copy, vanilla world below, no overlay, no new effects
+waitsec 8
+fx share on
+waitsec 2
+log --- B2 + zero-copy
+waitsec 8
+fx overlay on
+fx glass on
+fx held on
+waitsec 2
+log --- C2 + overlay and effects
+waitsec 8
+fx override on
+waitsec 2
+log --- D2 + full override = the new default
+waitsec 8
+log --- D glide: flying through the forest
+glide 0.28 0.05 1.2 6
+tpback
+hud off
+gui off
+waitsec 12
+shot forest_traced
+rt off
+waitsec 12
+shot forest_vanilla
+rt on
+hud on
+cmd weather rain
+waitsec 20
+log --- D rain
+waitsec 8
+hud off
+waitsec 1
+shot forest_rain
+cmd weather clear
+cmd time set 11700
+vista minecraft:savanna 30 2
+waitsec 45
+shot savanna_traced
+rt off
+waitsec 12
+shot savanna_vanilla
+rt on
+waitsec 2
+quit

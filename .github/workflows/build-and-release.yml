@@ -1,0 +1,56 @@
+name: Build & Release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+    branches: [main]
+
+jobs:
+  verify-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install glslc (shaderc)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y glslc
+
+      - name: Set up Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Verify pack manifest
+        run: python3 scripts/verify_manifest.py
+
+      - name: Build & test bootstrapper
+        working-directory: mods/bootstrapper
+        run: ./gradlew --console=plain build
+
+      - name: Build TexelRT (neoforge_pt)
+        working-directory: mods/neoforge_pt
+        run: ./gradlew --console=plain build
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: faekpack-jars
+          path: |
+            mods/bootstrapper/build/libs/faekpack-bootstrapper-*.jar
+            mods/neoforge_pt/build/libs/texelrt-*.jar
+
+      - name: Publish GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            mods/bootstrapper/build/libs/faekpack-bootstrapper-*.jar
+            mods/neoforge_pt/build/libs/texelrt-*.jar
+          generate_release_notes: true

@@ -1,0 +1,25 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#define TRACE_1D
+#include "common.glsl"
+
+// Folds this frame's samples of the radiance cells (see common.glsl, "radiance cells") into their running means. Runs over the whole table once per
+// frame (2^18 cells, 16 MB), right after pass_trace. anim0.z = history factor of this frame: 1 normally, below 1 when the sun moved or a block changed.
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i > RC_MASK || rcell[i].key == 0u) return;
+    uint an = rcell[i].an;
+    float n = rcell[i].n * anim0.z;
+    if (an > 0u) {
+        vec4 m = vec4(rcell[i].ar, rcell[i].ag, rcell[i].ab, rcell[i].av) * (1.0 / (RC_FIX * float(an)));
+        n = min(n, RC_CAP) + float(an);
+        rcell[i].rad = mix(rcell[i].rad, m, float(an) / n);
+        rcell[i].ar = 0u; rcell[i].ag = 0u; rcell[i].ab = 0u; rcell[i].av = 0u; rcell[i].an = 0u;
+        rcell[i].last = u0.x;
+        rcell[i].n = min(n, RC_CAP);
+    } else if (u0.x - rcell[i].last > 900u) {       // nobody asked for it for a while: free the slot
+        rcell[i].key = 0u;
+        rcell[i].n = 0.0;
+        rcell[i].rad = vec4(0.0);
+    } else if (anim0.z < 1.0) rcell[i].n = n;
+}

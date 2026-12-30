@@ -1,0 +1,43 @@
+# s-0533 (lane B): live-client verification of the quality presets and the perf HUD,
+# plus real scene captures for s-0534's reconstruction benchmark (B3).
+# The perf log line is written every 1 s while the HUD is on, so each preset gets ~12 measured frames.
+world tx_preset
+waitsec 3
+rt on
+hud on
+log --- BASELINE (config as loaded) ---
+settings
+waitsec 8
+preset 0
+log --- PRESET 0 PERFORMANCE ---
+settings
+waitsec 12
+shot preset0_performance
+capture
+waitsec 3
+preset 1
+log --- PRESET 1 BALANCED ---
+settings
+waitsec 12
+shot preset1_balanced
+capture
+waitsec 3
+preset 2
+log --- PRESET 2 QUALITY ---
+settings
+waitsec 12
+shot preset2_quality
+capture
+waitsec 3
+preset 3
+log --- PRESET 3 ULTIMATE ---
+settings
+waitsec 12
+shot preset3_ultimate
+capture
+waitsec 3
+hud off
+log --- HUD OFF: overlay must disappear, log cadence back to 5 s ---
+waitsec 8
+shot hud_off
+quit

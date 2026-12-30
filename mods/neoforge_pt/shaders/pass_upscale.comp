@@ -1,0 +1,93 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#define UPSCALE 1
+#include "common.glsl"
+
+// Pass D (s-0370, rewritten s-0371): texel-aware upscale from the internal resolution to the window resolution
+// (render.texelAwareUpscaler). NO blur and NO interpolation: every output pixel is a verbatim copy of exactly ONE internal sample
+// (packed colour word copied as is, never averaged, weighted or re-quantised), so no new colour value is ever created.
+// Selection: every OUTPUT pixel rebuilds its own view ray and intersects it with the surface plane of each of the four nearest
+// internal samples (the G-buffer holds the texel centre and facing normal). The ray's hit point is compared with each sample's own
+// texel: a sample is a candidate only if the hit lies inside that texel (the sample really shows the texel this pixel sees).
+//   1. Among candidates, the nearest surface along the ray wins (foreground edges never pick up background colour).
+//   2. Ties (several samples in the same texel and surface) go to the sample closest to the output pixel centre on screen,
+//      i.e. plain nearest-neighbour inside a texel, so texel borders stay exactly on the texel grid.
+//   3. No candidate (texels smaller than an internal pixel, thin features): take the surface sample whose texel is closest to the
+//      hit point (Chebyshev distance in texel units, capped); if there is none, the screen-nearest sample, which is also what
+//      sky and entity pixels use.
+layout(push_constant) uniform PC { uvec4 pc; };   // x output width, y output height, z mode
+
+void main() {
+    ivec2 op = ivec2(gl_GlobalInvocationID.xy);
+    int OW = int(pc.x), OH = int(pc.y);
+    if (op.x >= OW || op.y >= OH) return;
+    int IW = int(view.z), IH = int(view.w);
+    vec2 uv = (vec2(op) + 0.5) / vec2(float(OW), float(OH));
+    vec2 ndc = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+    vec3 d = normalize(camFwd.xyz + camRight.xyz * (ndc.x * view.x * view.y) + camUp.xyz * (ndc.y * view.x));
+    vec2 fp = uv * vec2(float(IW), float(IH)) - 0.5;
+    ivec2 b = ivec2(floor(fp));
+    vec2 fr = fp - vec2(b);
+    // screen-space closeness of each of the 4 samples to this output pixel (only used to rank samples, never to blend)
+    float prox[4];
+    prox[0] = (1.0 - fr.x) * (1.0 - fr.y);
+    prox[1] = fr.x * (1.0 - fr.y);
+    prox[2] = (1.0 - fr.x) * fr.y;
+    prox[3] = fr.x * fr.y;
+
+    float hs = 0.5 / f0.z + 2e-3;                 // texel half size (+ tolerance) in blocks
+    uint ids[4];
+    float tt[4];                                  // ray distance to the sample's surface plane (1e30 = no valid hit)
+    float dist[4];                                // Chebyshev distance of the hit from the sample's texel centre, in half texels
+    int nearest = 0;
+    float tmin = 1e30;
+    for (int i = 0; i < 4; i++) {
+        ivec2 q = clamp(b + ivec2(i & 1, i >> 1), ivec2(0), ivec2(IW - 1, IH - 1));
+        uint id = uint(q.y * IW + q.x);
+        ids[i] = id;
+        tt[i] = 1e30;
+        dist[i] = 1e30;
+        if (prox[i] > prox[nearest]) nearest = i;
+        uvec4 k = pix[id].k;
+        bool surface = (k.z & 1u) != 0u && (k.z & 4u) == 0u;   // not sky, not entity
+        if (surface) {
+            vec4 ps = pix[id].pos;
+            vec3 n = octDec32(pix[id].nrm);
+            float den = dot(d, n);
+            if (abs(den) > 0.04) {
+                float t = dot(ps.xyz, n) / den;
+                if (t > 0.0) {
+                    vec3 dl = abs(d * t - ps.xyz);
+                    tt[i] = t;
+                    dist[i] = max(dl.x, max(dl.y, dl.z)) / hs;
+                    if (dist[i] <= 1.0) tmin = min(tmin, t);
+                }
+            }
+        }
+    }
+
+    int pick = -1;
+    if (tmin < 1e29) {
+        // candidates: hit inside the sample's own texel, on the nearest surface; the screen-nearest of them wins
+        float bestProx = -1.0;
+        for (int i = 0; i < 4; i++) {
+            if (dist[i] <= 1.0 && tt[i] <= tmin * 1.03 + 0.03 && prox[i] > bestProx) {
+                bestProx = prox[i];
+                pick = i;
+            }
+        }
+    } else {
+        // no sample shares the texel: the surface sample whose texel lies closest to the hit (still one verbatim sample)
+        float tnear = 1e30;
+        for (int i = 0; i < 4; i++) if (dist[i] <= 3.0) tnear = min(tnear, tt[i]);
+        float bestDist = 1e30;
+        for (int i = 0; i < 4; i++) {
+            if (dist[i] <= 3.0 && tt[i] <= tnear * 1.03 + 0.03 && dist[i] < bestDist) {
+                bestDist = dist[i];
+                pick = i;
+            }
+        }
+    }
+    if (pick < 0) pick = nearest;                 // sky / entity / grazing: plain nearest neighbour
+    upPix[op.y * OW + op.x] = outPix[ids[pick]];  // verbatim copy of one sample
+}

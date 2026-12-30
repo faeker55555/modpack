@@ -1,0 +1,49 @@
+# s-0544: snow glitter review: a snow field (blocks + layers + powder snow), low sun, off/on comparison of the same view, then a slow walk to see sparks come and go.
+world tx_snow
+waitsec 3
+rt on
+preset 2
+fps 260
+dynres off
+res 1.0
+hud off
+cmd gamerule doDaylightCycle false
+cmd gamerule doWeatherCycle false
+cmd gamerule doMobSpawning false
+cmd weather clear
+cmd fill -4 -62 -4 40 -48 40 air
+cmd fill -4 -61 -4 40 -61 40 stone
+cmd fill -4 -60 -4 40 -60 40 snow_block
+cmd fill 8 -59 8 30 -59 30 snow
+cmd fill 14 -60 14 18 -58 18 snow_block
+cmd fill 22 -60 12 24 -57 14 snow_block
+cmd fill 6 -60 20 8 -60 30 powder_snow
+cmd fill 26 -60 26 28 -57 28 stone
+cmd fill 25 -56 25 29 -56 29 snow_block
+waitsec 2
+gui off
+cmd time set 1500
+cmd tp @s 4.5 -59 4.5 -45 18
+waitsec 14
+sparkle 0
+wait 40
+shot snow_a_off
+sparkle 1
+wait 40
+shot snow_b_on
+sparkle 2
+wait 40
+shot snow_c_strong
+sparkle 1
+cmd tp @s 2.5 -59 12.5 -70 25
+waitsec 6
+shot snow_d_low
+cmd time set 11000
+cmd tp @s 4.5 -59 4.5 -60 15
+waitsec 8
+shot snow_e_sunset
+cmd time set 18000
+waitsec 6
+shot snow_f_night
+log AUTOTEST snow sparkle review done
+quit

@@ -1,0 +1,44 @@
+name: Mod Suggestion
+description: Suggest adding or updating a NeoForge 1.21.1 mod in FaekPack
+title: "[Mod]: "
+labels: ["mod-suggestion"]
+body:
+  - type: input
+    id: mod_name
+    attributes:
+      label: Mod Name & Modrinth URL
+      placeholder: https://modrinth.com/mod/jade
+    validations:
+      required: true
+  - type: dropdown
+    id: profile
+    attributes:
+      label: Suggested Profile
+      options:
+        - minimal
+        - default
+        - full
+    validations:
+      required: true
+  - type: dropdown
+    id: side
+    attributes:
+      label: Side
+      options:
+        - both
+        - client
+        - server
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: Why it fits & TexelRT compatibility notes
+      placeholder: Describe how it fits Create/Aeronautics and whether you tested it with TexelRT.
+  - type: input
+    id: model
+    attributes:
+      label: Model Attribution (if AI-assisted, else "human-only")
+      placeholder: human-only / gemini / claude-opus-4 / gpt-5
+    validations:
+      required: true

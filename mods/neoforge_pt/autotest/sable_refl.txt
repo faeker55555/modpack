@@ -1,0 +1,20 @@
+# s-0457: same iron block inside a Sable sub-level (right) vs plain terrain (left); both must reflect (run: DISPLAY_OVERRIDE=:99 ./mcrun.sh test aero autotest/sable_refl.txt)
+world
+waitsec 3
+cmd gamemode creative
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd tp @s 4 101 3 0 25
+waitsec 3
+cmd fill -6 100 -6 16 100 16 minecraft:stone_bricks
+cmd fill -6 101 -4 16 105 -4 minecraft:red_wool
+cmd setblock 3 101 8 minecraft:iron_block
+cmd setblock 6 101 8 minecraft:iron_block
+cmd sable assemble area 6 101 8 6 101 8
+cmd tp @s 4.5 101 3 0 25
+waitsec 3
+rt on
+waitsec 10
+stat
+shot sable_refl_rt
+quit

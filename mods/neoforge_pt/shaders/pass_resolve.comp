@@ -1,0 +1,761 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+
+// Pass C: shading, water, tone map, pack RGBA8.
+//   diffuse  = albedo * (cached indirect E * ao + sun * cachedVisibility * max(N_shading . L, 0))
+//   specular = GGX sun lobe + (optional) one glossy reflection ray resolved through the texel cache
+//   glass    = s-0565, traceDielectric(): water, glass and ice are walked interface by interface with hardware ray queries
+//              (exact Fresnel, Snell refraction, total internal reflection, Beer-Lambert absorption; water volume in-scatter)
+//   entities = shaded directly in pass A (k.z bit 2), copied through here
+// "Texel-perfect" (u1.z bit 4): every specular/reflection/refraction input is taken from the TEXEL centre
+// (view vector, ray origin, noise seed) instead of the pixel, so a texel reflects one constant thing, just like
+// it receives one constant amount of light from the cache.
+// Debug views (u0.y): 1 albedo, 2 shading normal, 3 texel id (shows the texel grid), 4 history count,
+// 5 irradiance, 6 material (r = GGX alpha, g = F0 luminance, b = ao), 7 reflection history length (x64), 8 subsurface (r = sss, g = back sun visibility).
+// Subsurface scattering (u1.z bit 64, labPBR _s blue >= 65): texels facing away from the sun transmit the sun seen through the thin layer
+// (cached by pass B in refl.w, tinted by sqrt(albedo), forward-scatter lobe towards the viewer) plus a small share of the ambient light.
+// Translucent glass (u1.z bit 32): reflections per TEXEL, the view THROUGH glass and water per pixel (see traceDielectric).
+
+vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
+// s-0534 tone curve 1 (FrameParams.toneMap): full ACES RRT + ODT fit (S. Hill). Works across channels, so bright lava and torches roll off to white-hot instead of
+// turning flat yellow, and saturated blocks keep their hue.
+vec3 acesHill(vec3 c) {
+    const mat3 A = mat3(0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777);
+    const mat3 B = mat3(1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602);
+    c = A * (c * 1.85);                 // gain: mid grey lands where the simple curve put it
+    c = (c * (c + 0.0245786) - 0.000090537) / (c * (0.983729 * c + 0.4329510) + 0.238081);
+    return clamp(B * c, 0.0, 1.0);
+}
+// The full fit alone bleaches sunlit grass and leaves; half of the per-channel curve keeps Minecraft's colours.
+// s-0538: both curves still take some colour out of everything in the sun; the last step gives it back.
+vec3 toneMap(vec3 c) {
+    if ((u2.x & 2048u) == 0u) return aces(c);
+    vec3 t = mix(acesHill(c), aces(c * 1.05), 0.55);
+    return clamp(mix(vec3(dot(t, vec3(0.2126, 0.7152, 0.0722))), t, 1.16), 0.0, 1.0);
+}
+
+float ggxD(float NdH, float a) {
+    float a2 = a * a;
+    float d = NdH * NdH * (a2 - 1.0) + 1.0;
+    return a2 / (PI * d * d);
+}
+float smithVis(float NdL, float NdV, float a) {
+    float a2 = a * a;
+    float gv = NdL * sqrt(NdV * NdV * (1.0 - a2) + a2);
+    float gl = NdV * sqrt(NdL * NdL * (1.0 - a2) + a2);
+    return 0.5 / max(gv + gl, 1e-4);
+}
+vec3 schlick(vec3 f0, float c) { return f0 + (vec3(1.0) - f0) * pow(1.0 - clamp(c, 0.0, 1.0), 5.0); }
+
+// ------------------------------------------------------------------ water
+// s-0367: water is a participating medium (see common.glsl). The surface is split with Fresnel as before, but what is behind
+// it is integrated through the water body - absorption plus in-scatter towards the biome water colour, with shadowed sun
+// samples and the HG phase function - until the ray leaves the water at the far surface or reaches solid geometry.
+// water0.y switches to the vanilla look: the surface shows Minecraft's own water sprite (tinted by the biome colour, with the
+// sprite's alpha), the transmitted ray is not bent, and the mirror term is weak.
+// Height field h = sum A sin(k.p + w t); returns the up-pointing normal for the world position p (texel centre).
+vec3 waterNormal(vec2 p, float t) {
+    const vec2 K1 = vec2(1.3, 0.7), K2 = vec2(-0.9, 1.9), K3 = vec2(3.1, -2.3), K4 = vec2(5.3, 4.1);
+    vec2 g = 0.035 * K1 * cos(dot(K1, p) + 1.1 * t)
+           + 0.025 * K2 * cos(dot(K2, p) + 1.7 * t)
+           + 0.012 * K3 * cos(dot(K3, p) + 2.3 * t)
+           + 0.006 * K4 * cos(dot(K4, p) - 3.1 * t);
+    return normalize(vec3(-g.x, 1.0, -g.y));
+}
+
+// s-0543: what a mirror on glass or water sees along R. traceClosest() cannot see translucent texels (ice, glass, water), so in an icy scene most rays used to fall
+// through everything into the sky below the horizon (black planet = the black spheres). Translucent surfaces are now found and shown as a pale body colour, and a ray
+// that really escapes downwards sees a dim horizon instead of the planet.
+vec3 reflectEnv(vec3 o, vec3 R, float range) {
+    Hit rh;
+    if (traceMirror(o, R, range, rh)) return radianceAt(rh, R, o);
+    Hit th;
+    if ((u1.z & 8u) != 0u && traceTransl(o, R, range, true, th) && (th.info & INFO_CLEAR) == 0u) {
+        vec4 tx = atlasTex(th.uv, th.anim, 0.0);
+        vec3 tt = vec3(float((th.tint >> 16) & 255u), float((th.tint >> 8) & 255u), float(th.tint & 255u)) * (1.0 / 255.0);
+        vec3 alb = pow(clamp(tx.rgb * tt, 0.0, 1.0), vec3(2.2));
+        vec3 up = skyRadiance(vec3(0.0, 1.0, 0.0));
+        float sunSide = max(dot(th.n, lightDir.xyz), 0.0);
+        return mix(vec3(1.0), alb, 0.55) * (up * 0.55 + lightCol.rgb * (0.25 * sunSide + 0.05)) * (0.6 + 0.4 * th.n.y);
+    }
+    if (R.y < 0.0) return skyView(normalize(vec3(R.x, 0.03, R.z))) * 0.3;
+    return skyView(R);
+}
+
+// ------------------------------------------------------------------ glass, ice and water (s-0565)
+// Optics after Seb Lague's path tracer (github.com/SebLague/Ray-Tracing): at every boundary the unpolarised Fresnel equations split
+// the light into a mirrored and a refracted part (Snell), rays that cannot leave are totally reflected, and light is absorbed along
+// the distance travelled inside (Beer-Lambert). Deterministic instead of his random choice, so a still view does not flicker:
+// the refracted ray is followed, the mirrored part of an entry surface gets its own ray (per texel). All rays are hardware ray queries.
+const float IOR_GLASS = 1.52, IOR_ICE = 1.31, IOR_WATER = 1.333;
+float fresnelD(float cosI, float n1, float n2) {
+    cosI = clamp(cosI, 0.0, 1.0);
+    float s2 = (n1 / n2) * (n1 / n2) * (1.0 - cosI * cosI);
+    if (s2 >= 1.0) return 1.0;
+    float ct = sqrt(1.0 - s2);
+    float rs = (n1 * cosI - n2 * ct) / (n1 * cosI + n2 * ct);
+    float rp = (n1 * ct - n2 * cosI) / (n1 * ct + n2 * cosI);
+    return 0.5 * (rs * rs + rp * rp);
+}
+// Unevenness of a glass or ice face. Ice: facets of one texel. Glass: the faint long waves of an old window pane.
+vec3 glassNormal(Hit h, vec3 n, bool ice, bool perTexel) {
+    vec3 lp = perTexel ? (floor((h.lp + n * 0.01) * f0.z) + 0.5) / f0.z : h.lp;
+    vec3 wp = vec3(float(sec[h.s].ox & 0x3FF), float(sec[h.s].oy), float(sec[h.s].oz & 0x3FF)) + lp;
+    vec3 t1 = normalize(abs(n.y) > 0.9 ? cross(n, vec3(1.0, 0.0, 0.0)) : cross(n, vec3(0.0, 1.0, 0.0)));
+    vec3 t2 = cross(n, t1);
+    vec2 q = vec2(dot(wp, t1), dot(wp, t2)) * (ice ? 2.3 : 1.4);
+    vec2 g = vec2(cloudNoise(q) - 0.5, cloudNoise(q + vec2(19.7, 7.3)) - 0.5) * (ice ? 0.065 : 0.018);
+    return normalize(n + t1 * g.x + t2 * g.y);
+}
+// keep a bent or mirrored ray on its side of the real surface (n faces the incoming ray; side = +1 mirrored, -1 refracted)
+vec3 keepSide(vec3 r, vec3 n, float side) {
+    float c = dot(r, n) * side;
+    return c < 0.02 ? normalize(r + n * (side * (0.02 - c))) : r;
+}
+
+// camD = pixel ray, tSolid / solidCol / solidKey = what the primary ray hit and its full shading. Returns the colour seen along camD.
+vec3 traceDielectric(vec3 camD, float tSolid, vec3 solidCol, uint solidKey, vec3 light, ivec2 p, uint idx, inout float fogDist) {
+    vec3 o = vec3(0.0), d = camD;
+    vec3 L = vec3(0.0), T = vec3(1.0);
+    bool inW = u1.w != 0u, inG = false;
+    bool bent = false;                        // false: still the camera ray, so the primary hit is what lies ahead
+    float dist = 0.0, tFirst = -1.0;
+    bool glassFirst = false;
+    float gIor = IOR_GLASS;
+    vec3 gSig = vec3(0.0);
+    Water wm = waterMedium(0xFF3F76E4u);      // vanilla default until a water surface names its biome colour
+    uint wrng = pcg(idx ^ (u0.x * 0x85EBCA6Bu));
+    int mirrors = 0;
+    float satPane = 0.0;
+    bool done = false;
+    bool mirrored = false;                    // total internal reflection happened: the ray may meet the viewer
+
+    for (int i = 0; i < 12; i++) {
+        Hit sh;
+        bool hs;
+        float ts;
+        if (!bent) { ts = tSolid - dist; hs = tSolid < 4095.0; }
+        else { hs = mirrored ? traceMirror(o, d, 192.0, sh) : traceClosest(o, d, 192.0, sh); ts = hs ? sh.t : 192.0; }
+        Hit th;
+        bool ht = ts > 0.001 && traceTransl(o, d, ts, true, th);
+        float seg = ht ? th.t : max(ts, 0.0);
+        if (inW) {
+            float len = min(seg, 96.0), tr0;
+            L += T * waterTrace(o, d, len, vec3(0.0), wm, wrng, tr0);
+            T *= exp(-wm.sigma * len);
+        }
+        if (inG) T *= exp(-gSig * min(seg, 32.0));
+        dist += seg;
+
+        if (!ht) {                            // out of the glass: what the ray ends on
+            vec3 bg;
+            if (!bent) bg = solidCol;
+            else if (hs) {
+                // bent by less than about a texel: keep the primary ray's full shading. (Deciding by texel identity drew thin lines along
+                // the texel borders, because the two ways of shading a surface are not exactly equal.)
+                bool near = solidKey != 0u && length(o + d * sh.t - camD * tSolid) < 0.09;
+                bg = near ? solidCol : min(radianceAt(sh, d, o), vec3(24.0));
+            } else if (inW) bg = waterSource(wm, d, 1.0);
+            else bg = d.y < 0.0 ? skyView(normalize(vec3(d.x, 0.03, d.z))) * 0.3 : skyView(d);
+            if (glassFirst && u1.w == 0u && (u2.x & 4u) == 0u && (u2.x & 2u) != 0u && u2.y > 0u && (u2.x & 8192u) != 0u) {
+                // s-0540: the haze behind a pane is seen THROUGH the pane
+                vec2 fuv = (vec2(p) + 0.5) / vec2(view.z, view.w);
+                vec4 fa = fogLookup(fuv, min(tFirst, 160.0)), fb = fogLookup(fuv, min(max(dist, tFirst), 160.0));
+                bg = bg * (fb.a / max(fa.a, 1e-3)) + max(fb.rgb - fa.rgb, vec3(0.0)) / max(fa.a, 1e-3);
+            }
+            L += T * bg;
+            done = true;
+            break;
+        }
+
+        bool isGlassHit = (th.info & INFO_GLASS) != 0u;
+        if (tFirst < 0.0) { tFirst = dist; glassFirst = isGlassHit; }
+        uint key;
+        vec3 Pk = snapTexel(th, key);                 // texel centre: origin and view vector of everything mirrored (s-0543)
+        uint rng = pcg(key ^ (u0.x * 0x9E3779B9u));
+        vec3 Hp = o + d * th.t;
+        vec3 n = th.n;                                // faces the ray
+        vec3 Vt = bent ? -d : normalize(-Pk);
+
+        if (isGlassHit) {
+            if (th.back) {                            // ---- leaving a block: refract out, or stay in (total internal reflection)
+                vec3 Rout = refract(d, n, (inG ? gIor : IOR_GLASS) / (inW ? IOR_WATER : 1.0));
+                bent = true;
+                if (dot(Rout, Rout) < 0.5) { d = reflect(d, n); o = Hp + n * 0.0006; inG = true; mirrored = true; continue; }
+                d = Rout;
+                o = Hp - n * 0.0006;
+                inG = false;
+                continue;
+            }
+            bool ice = (th.info & INFO_ICE) != 0u, clearG = (th.info & INFO_CLEAR) != 0u;
+            vec4 tex = atlasTex(th.uv, th.anim, 0.0);
+            float a = clearG ? 0.0 : clamp(tex.a, 0.0, 1.0);
+            vec3 tint = vec3(float((th.tint >> 16) & 255u), float((th.tint >> 8) & 255u), float(th.tint & 255u)) * (1.0 / 255.0);
+            vec3 alb = pow(clamp(tex.rgb * tint, 0.0, 1.0), vec3(2.2));
+            float rough = 0.0;
+            if ((u1.z & 1u) != 0u) { Material m = decodePbr(th, alb); if (m.alpha < 0.99) rough = min(m.alpha, 0.25); }      // alpha 1 = no specular map: smooth
+            float ior = ice ? IOR_ICE : IOR_GLASS;
+            vec3 N = glassNormal(th, n, ice, ice);                     // seen through: per pixel on glass, facets of a texel on ice
+            vec3 Ns = glassNormal(th, n, ice, true);                    // mirrored: always one direction per texel
+            float n1 = inW ? IOR_WATER : 1.0;
+            vec3 Nm = dot(N, Vt) > 0.0 ? N : n;
+            float F = fresnelD(dot(Nm, Vt), n1, ior);
+            F = 2.0 * F / (1.0 + F);                  // two parallel faces mirror: the slab formula, so the exit face takes nothing more
+            if (mirrors < 2 && F * max(T.r, max(T.g, T.b)) > 0.004) {
+                vec3 R = reflect(-Vt, dot(Ns, Vt) > 0.0 ? Ns : n);
+                if (rough > 0.02) R = normalize(mix(R, cosSample(R, rng), min(rough * 1.6, 0.85)));
+                R = keepSide(R, n, 1.0);
+                L += T * min(reflectEnv(Pk + n * 0.003, R, 128.0), vec3(24.0)) * F;
+                mirrors++;
+                float glintK = smoothstep(0.06, 0.2, rough);      // s-0543: analytic sun lobe only for rough (labPBR) panes
+                vec3 Ld = lightDir.xyz;
+                float NdL = dot(n, Ld);
+                if (glintK > 0.0 && NdL > 0.0) {
+                    vec3 Hh = normalize(Ld + Vt);
+                    float NdV = max(dot(n, Vt), 1e-3);
+                    float Fg = fresnelD(max(dot(Vt, Hh), 0.0), n1, ior);
+                    vec3 g0 = glintK * PI * lightCol.rgb * (NdL * ggxD(max(dot(n, Hh), 0.0), rough) * smithVis(NdL, NdV, rough) * Fg);
+                    if (max(g0.r, max(g0.g, g0.b)) > 0.002) L += T * min(g0, vec3(40.0)) * sunVis(Pk, n, rng);
+                }
+            }
+            T *= 1.0 - F;
+
+            // the body: stained glass is a coloured filter that deepens with thickness, ice absorbs red first and scatters a little
+            vec3 pc = glassPass(tex.rgb * tint);
+            if (ice) {
+                T *= mix(vec3(1.0), pc, 0.35 * a);
+                gSig = vec3(0.26, 0.10, 0.05);
+                // frost: part of what you see is the ice itself, most along the pale streaks of its own texture
+                float frost = clamp(a * (0.45 + 2.2 * max(dot(tex.rgb, vec3(0.2126, 0.7152, 0.0722)) - 0.64, 0.0)), 0.0, 0.85);
+                L += T * alb * light * frost;
+                T *= 1.0 - frost;
+            } else if (clearG) {
+                gSig = vec3(0.045, 0.012, 0.028);     // the faint green of thick clear glass
+            } else {
+                float cover = clamp(a * 3.0, 0.0, 1.0);
+                T *= (fx.x & 1u) != 0u ? mix(vec3(1.0), pc, cover) : vec3(1.0 - a) + alb * a;
+                gSig = -log(clamp(pc, vec3(0.04), vec3(1.0))) * (0.35 * cover);
+                if ((fx.x & 1u) != 0u) satPane = max(satPane, 1.0 - min(pc.r, min(pc.g, pc.b)) / max(max(pc.r, max(pc.g, pc.b)), 1e-3));
+                L += T * alb * light * (0.25 * a);
+            }
+            // s-0540: the sun on the other side makes the pane itself glow
+            if (!clearG && (fx.x & 1u) != 0u && dot(n, lightDir.xyz) < -0.02 && max(lightCol.r, max(lightCol.g, lightCol.b)) > 0.02 && !occluded(Pk - n * 0.004, lightDir.xyz, 256.0))
+                L += T * pc * lightCol.rgb * (0.12 * a * min(1.0, -2.0 * dot(n, lightDir.xyz)));
+
+            vec3 Rin = refract(d, Nm, n1 / ior);
+            d = dot(Rin, Rin) < 0.5 ? d : keepSide(Rin, n, -1.0);
+            o = Hp - n * 0.0006;
+            gIor = ior;
+            inG = true;
+            bent = true;
+            continue;
+        }
+
+        // ---- water surface
+        bool vanilla = water0.y > 0.5, physical = water0.z > 0.5;
+        bool entering = !inW;
+        vec3 N = n;
+        if (abs(n.y) > 0.9 && !vanilla) {                  // vanilla water has no waves
+            vec2 wxz = vec2(float(sec[th.s].ox), float(sec[th.s].oz)) + (floor(th.lp.xz * f0.z) + 0.5) / f0.z;
+            N = waterNormal(wxz, f1.w) * sign(n.y);
+        }
+        vec3 Nm = dot(N, Vt) > 0.0 ? N : n;
+        float n1 = inW ? IOR_WATER : (inG ? gIor : 1.0), n2 = entering ? IOR_WATER : 1.0;
+        float F = fresnelD(dot(Nm, Vt), n1, n2);
+        bool bend = physical && !(vanilla && !entering);   // s-0576 u-0199: vanilla look from below = straight view, no warped window
+        if (!entering && !bend) F = 0.0;
+        if (entering) {
+            wm = waterMedium(th.tint);
+            if (mirrors < 2 && F * max(T.r, max(T.g, T.b)) > 0.004) {
+                vec3 R = keepSide(reflect(-Vt, Nm), n, 1.0);
+                L += T * min(reflectEnv(Pk + n * 0.003, R, 256.0), vec3(24.0)) * (F * water1.y);
+                mirrors++;
+            }
+            if (!vanilla) T *= 1.0 - F;
+            else {                                          // vanilla look: the biome-tinted water sprite on the surface
+                vec4 tex = atlasTex(th.uv, th.anim, 0.0);
+                vec3 tintS = vec3(float((th.tint >> 16) & 255u), float((th.tint >> 8) & 255u), float(th.tint & 255u)) * (1.0 / 255.0);
+                float lvl = clamp(lightCol.w * mix(0.30, 1.0, lightDir.w), 0.0, 1.0);
+                vec3 surf = pow(clamp(tex.rgb * tintS, 0.0, 1.0) * (0.25 + 0.75 * lvl), vec3(2.2));
+                float a = clamp(tex.a, 0.0, 1.0);
+                L += T * surf * a;
+                T *= 1.0 - a;
+            }
+        }
+        if (!entering && !bend && vanilla && th.n.y < -0.5) {       // s-0576: seen from below the surface keeps its sprite, faintly, like vanilla
+            vec4 tex = atlasTex(th.uv, th.anim, 0.0);
+            vec3 tintS = vec3(float((th.tint >> 16) & 255u), float((th.tint >> 8) & 255u), float(th.tint & 255u)) * (1.0 / 255.0);
+            float lvl = clamp(lightCol.w * mix(0.30, 1.0, lightDir.w), 0.0, 1.0);
+            float a = 0.45 * clamp(tex.a, 0.0, 1.0);
+            L += T * pow(clamp(tex.rgb * tintS, 0.0, 1.0) * (0.25 + 0.75 * lvl), vec3(2.2)) * a;
+            T *= 1.0 - a;
+        }
+        vec3 Rt = bend ? refract(d, Nm, n1 / n2) : d;
+        if (dot(Rt, Rt) < 0.5) {                           // seen from below beyond the critical angle: the surface is a mirror
+            d = keepSide(reflect(d, Nm), n, 1.0);
+            o = Hp + n * 0.0006;
+            bent = true;
+            mirrored = true;
+            continue;
+        }
+        if (!entering) {
+            L += T * waterSource(wm, reflect(d, Nm), 1.0) * (2.0 * F);
+            T *= 1.0 - F;
+        }
+        if (bend) { d = keepSide(Rt, n, -1.0); bent = true; }
+        o = Hp - n * 0.0006;
+        inW = entering;
+        inG = false;
+        if (max(T.r, max(T.g, T.b)) < 0.01) { done = true; break; }
+    }
+    if (!done) L += T * (inW ? waterSource(wm, d, 1.0) : min(reflectEnv(o, d, 64.0), vec3(24.0)));      // still bouncing inside after 12 surfaces
+    // s-0537: coloured light is shown below the clipping point, so a red pane in front of a bright sky stays red instead of burning out to pink
+    if (satPane > 0.0) L *= mix(1.0, min(1.0, 1.5 / max(max(L.r, max(L.g, L.b)) * f0.x, 1e-3)), satPane);
+    if (tFirst >= 0.0 && u1.w == 0u) fogDist = tFirst;
+    return L;
+}
+
+// ------------------------------------------------------------------ rain on puddles (s-0537)
+// Normal of a water film with rings running outwards from drops: two layers of cells, one drop per cell and cycle. p = world xz of the texel centre.
+vec3 rainNormal(vec2 p, float t) {
+    vec2 s = vec2(0.0);
+    for (int k = 0; k < 2; k++) {
+        vec2 q = p * 1.6 + float(k) * vec2(0.37, 0.71);
+        ivec2 c = ivec2(floor(q));
+        float ph = skyHash(c, 91u + uint(k)) + t * 1.15;
+        int n = int(floor(ph));
+        float age = ph - float(n);
+        vec2 v = q - vec2(c) - 0.2 - 0.6 * vec2(skyHash(c + ivec2(n, 0), 93u), skyHash(c + ivec2(0, n), 95u));
+        float d = length(v), r = (d - age * 0.75) * 9.0;
+        s += v * (exp(-r * r) * (1.0 - age) / max(d, 1e-3));
+    }
+    return normalize(vec3(s.x * 0.22, 1.0, s.y * 0.22));
+}
+
+// ------------------------------------------------------------------ volumetric fog
+// Ray marched single scattering from the camera to `tmax` (the surface the primary ray hit):
+//   extinction  = fogDensity * exp(-0.06 * height above the base level) in open air (slight haze over the surface),
+//                 fogDensity * caveMultiplier where a ray straight up hits geometry (caves, under roofs / trees)
+//   in-scatter  = sky ambient (open) / dim cave ambient, the sun through a shadow ray with a Henyey-Greenstein lobe,
+//                 and one emissive light (lava, torches ...) sampled from the light list with a shadow ray
+float hgPhase(float c, float g) {
+    float g2 = g * g;
+    return (1.0 - g2) / (4.0 * PI * pow(max(1.0 + g2 - 2.0 * g * c, 1e-3), 1.5));
+}
+
+vec3 applyFog(vec3 col, vec3 d, float tmax, uint rng) {
+    int steps = int(u2.y);
+    float dens0 = f2.x, caveMul = f2.y, baseY = f2.z, camY = f2.w;
+    float dt = tmax / float(steps);
+    float jit = rnd(rng);
+    float phase = hgPhase(dot(d, lightDir.xyz), 0.55);
+    vec3 skyAmb = skyRadiance(vec3(0.0, 1.0, 0.0)) * 0.5;
+    const vec3 caveAmb = vec3(0.010, 0.014, 0.024);
+    bool haveSun = max(lightCol.r, max(lightCol.g, lightCol.b)) > 0.002 && lightDir.y > 0.0;
+    vec3 acc = vec3(0.0);
+    float T = 1.0;
+    for (int i = 0; i < steps; i++) {
+        vec3 Pf = d * ((float(i) + jit) * dt);
+        bool open = !occluded(Pf, vec3(0.0, 1.0, 0.0), 64.0);
+        float sigma = open ? dens0 * exp(-max(camY + Pf.y - baseY, 0.0) * 0.06) : dens0 * caveMul;
+        float tr = exp(-sigma * dt);
+        vec3 S = open ? skyAmb : caveAmb;
+        if (haveSun && (open || lightDir.y < 0.05)) {      // roofed air: the sun is assumed blocked unless it is very low
+            if (!occluded(Pf, lightDir.xyz, 1000.0)) S += lightCol.rgb * (PI * phase);
+        }
+        if (lhead.x > 0u) {
+            vec3 wi, Le;
+            float dist, pdfW;
+            if (sampleLight(Pf, rng, wi, dist, Le, pdfW)) {
+                if (!occluded(Pf, wi, dist * 0.998 - 0.01)) S += min(Le / (4.0 * PI * pdfW), vec3(6.0));
+            }
+        }
+        acc += T * (1.0 - tr) * 0.9 * min(S, vec3(30.0));
+        T *= tr;
+    }
+    return col * T + acc;
+}
+
+// ------------------------------------------------------------------ cached (per-cell) volumetric fog
+// In-scatter and openness of air only depend on the world position, so they are stored per world cell and shared by all pixels / frames.
+// Cell size = 2^L blocks with L ~ log2(distance / 8) (dithered), so a screen always sees ~20 cells across and the cache stays tiny.
+// Every march step reads the 8 surrounding cells (trilinear) and refreshes only the cell it is inside of: always while the cell has
+// fewer than 12 samples or older than 6 frames, otherwise with probability 0.015, as an exponential moving average over up to 160 samples. Refreshing uses the
+// real ray point (always in air), so cells average air samples only. Cost: ~0.05-0.2 rays per step instead of ~3.
+uint fogHash(ivec3 c, uint L) {
+    uint h = uint(c.x) * 0x8DA6B343u ^ uint(c.y) * 0xD8163841u ^ uint(c.z) * 0xCB1AB31Fu ^ L * 0x9E3779B9u;
+    h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12; h *= 0x297A2D39u; h ^= h >> 15;
+    return h;      // slot = h & FOG_MASK, key = h | 1
+}
+
+bool fogFresh(FogCell fc, uint key) { return fc.key == key && (u0.x - fc.stamp) < 400u; }
+
+vec3 applyFogCached(vec3 col, vec3 d, float tmax, uint rng) {
+    int steps = int(u2.y);
+    float dens0 = f2.x, caveMul = f2.y, baseY = f2.z, camY = f2.w;
+    float dt = tmax / float(steps);
+    float jit = rnd(rng);
+    float phase = hgPhase(dot(d, lightDir.xyz), 0.55);
+    vec3 skyAmb = skyRadiance(vec3(0.0, 1.0, 0.0)) * 0.5;
+    const vec3 caveAmb = vec3(0.010, 0.014, 0.024);
+    bool haveSun = max(lightCol.r, max(lightCol.g, lightCol.b)) > 0.002 && lightDir.y > 0.0;
+    bool trilinear = (u2.x & 16u) != 0u;
+    vec3 sunTerm = lightCol.rgb * (PI * phase);
+    ivec3 camI = ivec3(int(u2.z), int(f3.w), int(u2.w));
+    vec3 camF = f3.xyz;
+    vec3 acc = vec3(0.0);
+    float T = 1.0;
+    for (int i = 0; i < steps; i++) {
+        float t = (float(i) + jit) * dt;
+        vec3 Pf = d * t;
+        int L = clamp(int(floor(log2(max(t, 8.0) * 0.125) + rnd(rng))), 0, 6);
+        uint Lu = uint(L);
+        float invS = 1.0 / float(1 << L);
+        ivec3 cb = camI >> L;
+        vec3 loc = vec3(camI - (cb << L)) + camF + Pf;      // position relative to the origin of cell cb
+        vec3 u = loc * invS - 0.5;
+        vec3 fl = floor(u);
+        vec3 fr = u - fl;
+        ivec3 i0 = cb + ivec3(fl);
+        ivec3 nc = i0 + ivec3(step(vec3(0.5), fr));          // the cell the point is inside of
+
+        // refresh the cell containing the point
+        uint nh = fogHash(nc, Lu);
+        uint ni = nh & FOG_MASK, nk = nh | 1u;
+        FogCell cur = fog[ni];
+        bool valid = fogFresh(cur, nk);
+        float cnt = valid ? cur.lt.w : 0.0;
+        if (!valid || cnt < 12.0 || (u0.x - cur.stamp) >= 6u || rnd(rng) < 0.015) {
+            bool open = !occluded(Pf, vec3(0.0, 1.0, 0.0), 64.0);
+            float sv = 0.0;
+            if (haveSun && (open || lightDir.y < 0.05)) sv = occluded(Pf, lightDir.xyz, 1000.0) ? 0.0 : 1.0;
+            vec3 Ls = vec3(0.0);
+            if (lhead.x > 0u) {
+                vec3 wi, Le;
+                float dist, pdfW;
+                if (sampleLight(Pf, rng, wi, dist, Le, pdfW)) {
+                    if (!occluded(Pf, wi, dist * 0.998 - 0.01)) Ls = min(Le / (4.0 * PI * pdfW), vec3(6.0));
+                }
+            }
+            float a = valid ? max(1.0 / (cnt + 1.0), 1.0 / 160.0) : 1.0;
+            FogCell n;
+            n.key = nk;
+            n.stamp = u0.x;
+            n.open = valid ? mix(cur.open, open ? 1.0 : 0.0, a) : (open ? 1.0 : 0.0);
+            n.sun = valid ? mix(cur.sun, sv, a) : sv;
+            n.lt = vec4(valid ? mix(cur.lt.rgb, Ls, a) : Ls, min(cnt + 1.0, 160.0));
+            fog[ni] = n;
+            cur = n;
+        }
+
+        float openI, sunI;
+        vec3 ltI;
+        if (trilinear) {
+            // exact trilinear read of the 8 surrounding cells (missing ones are skipped)
+            float wsum = 0.0, openA = 0.0, sunA = 0.0;
+            vec3 ltA = vec3(0.0);
+            for (int k = 0; k < 8; k++) {
+                ivec3 o = ivec3(k & 1, (k >> 1) & 1, (k >> 2) & 1);
+                float w = ((o.x != 0) ? fr.x : 1.0 - fr.x) * ((o.y != 0) ? fr.y : 1.0 - fr.y) * ((o.z != 0) ? fr.z : 1.0 - fr.z);
+                if (w < 1e-3) continue;
+                ivec3 cc = i0 + o;
+                uint ch = fogHash(cc, Lu);
+                FogCell fc = fog[ch & FOG_MASK];
+                if (!fogFresh(fc, ch | 1u)) continue;
+                wsum += w; openA += w * fc.open; sunA += w * fc.sun; ltA += w * fc.lt.rgb;
+            }
+            float iw = 1.0 / max(wsum, 1e-4);
+            openI = openA * iw; sunI = sunA * iw; ltI = ltA * iw;
+        } else {
+            // stochastic trilinear: one corner picked with the trilinear weights (unbiased, 1 cell read instead of 8)
+            ivec3 cc = i0 + ivec3(lessThan(vec3(rnd(rng), rnd(rng), rnd(rng)), fr));
+            FogCell fc = cur;
+            if (cc != nc) {
+                uint ch = fogHash(cc, Lu);
+                FogCell f2c = fog[ch & FOG_MASK];
+                if (fogFresh(f2c, ch | 1u)) fc = f2c;
+            }
+            openI = fc.open; sunI = fc.sun; ltI = fc.lt.rgb;
+        }
+        float sigma = mix(dens0 * caveMul, dens0 * exp(-max(camY + Pf.y - baseY, 0.0) * 0.06), openI);
+        float tr = exp(-sigma * dt);
+        vec3 S = mix(caveAmb, skyAmb, openI) + sunTerm * sunI + ltI;
+        acc += T * (1.0 - tr) * 0.9 * min(S, vec3(30.0));
+        T *= tr;
+    }
+    return col * T + acc;
+}
+
+// ------------------------------------------------------------------ s-0544 snow glitter (texel level sparks)
+// Every snow texel carries three invisible ice-crystal facets (normals scattered in a wide cone round the surface normal, fixed by the texel key). A facet only
+// flashes when its mirror direction points at the eye: dot(facet, H) with H = half vector sun/eye, both taken at the texel centre, so a spark fills exactly one
+// texel and the whole texel switches together. Moving the camera sweeps the glint across the grid (sparks appear and vanish), each crystal also breathes on its own
+// rhythm so a standing player still sees the snow shimmer. A little spectral tint per crystal, never more than 60 %.
+const float SNOW_F0_BYTE = 7.0;      // AutoPbr marks snow with F0 = 7/255 (no other material uses it)
+vec3 snowSparkle(uint key, vec3 Ng, vec3 L, vec3 V, float t) {
+    uint s = pcg(key ^ 0x5A0B17E5u);
+    vec3 H = normalize(L + V);
+    vec3 tt = abs(Ng.y) < 0.99 ? normalize(cross(Ng, vec3(0.0, 1.0, 0.0))) : vec3(1.0, 0.0, 0.0);
+    vec3 bb = cross(Ng, tt);
+    vec3 acc = vec3(0.0);
+    for (int i = 0; i < 3; i++) {
+        float u = rnd(s), v = rnd(s), inten = rnd(s), ph = rnd(s), hue = rnd(s);
+        float cz = mix(0.36, 1.0, u);                       // facet tilt up to ~69 degrees, uniform over the solid angle
+        float sz = sqrt(1.0 - cz * cz), a = 6.2831853 * v;
+        vec3 Nm = tt * (sz * cos(a)) + bb * (sz * sin(a)) + Ng * cz;
+        float k = smoothstep(0.9825, 0.9995, dot(Nm, H));    // ~10 degree wide lobe: a few percent of the facets are lit at any one view
+        k *= k;
+        float tw = 0.55 + 0.45 * sin(t * (1.5 + 4.5 * ph) + 43.98 * ph);
+        vec3 tint = 0.5 + 0.5 * cos(6.2831853 * (hue + vec3(0.0, 0.33, 0.67)));
+        acc += mix(vec3(1.0), tint, 0.6) * (k * tw * (0.3 + 0.7 * inten * inten));
+    }
+    return acc;
+}
+
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    int W = int(view.z), H = int(view.w);
+    if (p.x >= W || p.y >= H) return;
+    uint idx = uint(p.y * W + p.x);
+    Pix g = loadPix(idx);
+    vec3 d = camRay(p);
+    vec3 col;
+    vec3 localLight = skyRadiance(vec3(0.0, 1.0, 0.0)) * 0.5;      // light proxy for translucent glass in front of this pixel
+    uint dbg = u0.y;
+    bool texelPerfect = true;                      // s-0543: ALL reflections are texel level
+    float fogDist = ((g.k.z & 1u) != 0u) ? g.pos.w : 96.0;
+    if ((g.k.z & 1u) == 0u) {
+        col = skyView(d);
+        if (dbg != 0u) col = vec3(0.0);
+    } else if ((g.k.z & 4u) != 0u) {
+        col = (dbg == 0u || dbg == 5u) ? g.alb.rgb : (dbg == 2u ? g.sn.xyz * 0.5 + 0.5 : g.alb.rgb);   // entity, lit in pass A
+    } else {
+        vec4 rad = vec4(0.0);
+        uint cnt = 0u;
+        uint slot = g.k.y;
+        if (slot != 0xFFFFFFFFu && cache[slot].key == g.k.x) {
+            rad = (u2.x & 256u) != 0u ? filt[slot] : cache[slot].rad;      // s-0534: pass_recon result (falls back to the texel's own mean when converged)
+            cnt = cache[slot].count & CNT_MASK;
+            if (cnt > 0u && ((g.k.w >> 4u) & 15u) != 0u) rad = lodInterp(g, rad);     // s-0458: virtual texels of a LOD'd face
+        }
+#ifndef NO_EVICT
+        else {                              // s-0535: still no slot (every probe is on screen): the light of a pixel close by that faces the same way, never black
+            const ivec2 DIR[4] = ivec2[4](ivec2(1, 0), ivec2(0, 1), ivec2(-1, 0), ivec2(0, -1));
+            for (int i = 0; i < 20; i++) {
+                ivec2 q = p + DIR[i & 3] * (2 << (i >> 2));
+                if (q.x < 0 || q.y < 0 || q.x >= int(view.z) || q.y >= int(view.w)) continue;
+                uint qi = uint(q.y * int(view.z) + q.x);
+                uvec4 qk = pix[qi].k;
+                if ((qk.z & 5u) != 1u || qk.y == 0xFFFFFFFFu || cache[qk.y].key != qk.x || (cache[qk.y].count & CNT_MASK) == 0u) continue;
+                if (dot(octDec32(pix[qi].nrm), g.nrm.xyz) < 0.95) continue;
+                rad = (u2.x & 256u) != 0u ? filt[qk.y] : cache[qk.y].rad;
+                break;
+            }
+        }
+#endif
+        vec3 E = rad.rgb;
+        float vis = rad.w;
+        bool pbr = (u1.z & 1u) != 0u;
+        bool metal = (g.k.z & 2u) != 0u;
+        vec3 Ng = g.nrm.xyz;
+        vec3 Ns = pbr ? g.sn.xyz : Ng;
+        float ao = pbr ? g.sn.w : 1.0;
+        vec3 L = lightDir.xyz;
+        vec3 Vp = -d;
+        vec3 Pt = g.pos.xyz;                                  // texel centre (camera relative)
+        vec3 V = texelPerfect ? normalize(-Pt) : Vp;          // texel-perfect: one view vector per texel
+        // s-0537: colour of the sunlight after glass and water, and the light in the player's hand (common.glsl); both from the texel centre
+        vec3 sunTint = vec3(1.0);
+        if ((fx.x & 1u) != 0u && (g.k.z & 0x10000u) != 0u && vis > 0.0 && dot(Ng, L) > 0.0 && max(lightCol.r, max(lightCol.g, lightCol.b)) > 0.004) {
+            bool own = slot != 0xFFFFFFFFu && cache[slot].key == g.k.x && tintTagged(cache[slot].refl.w), gl;
+            sunTint = sunFilterL(Pt, Ng, L, own ? 2u : 3u, gl);                       // water moves: always evaluated now. Glass: averaged by pass_trace (s-0540)
+            if (own) sunTint *= clamp(unpackTintSum(cache[slot].refl.w) / max(cache[slot].rad.w, 0.002), 0.0, 1.0);
+        }
+        vec3 sunDiff = lightCol.rgb * sunTint * (vis * max(dot(Ns, L), 0.0));
+        vec3 Lh;
+        vec3 held = heldLight(Pt, Ns, Ng, Lh);
+        vec3 base = metal ? g.sp.rgb : g.alb.rgb;       // colour that emission is tinted with
+
+        vec3 spec = vec3(0.0);
+        vec3 diffW = vec3(1.0);
+        float alpha = g.sp.w;
+        if (pbr && (metal || alpha < 0.9)) {
+            float NdV = max(dot(Ns, V), 1e-3);
+            vec3 Hh = normalize(L + V);
+            float NdL = max(dot(Ns, L), 0.0);
+            float NdH = max(dot(Ns, Hh), 0.0);
+            float VdH = max(dot(V, Hh), 0.0);
+            vec3 F = schlick(g.sp.rgb, VdH);
+            if (NdL > 0.0 && vis > 0.0) {
+                spec += min(PI * lightCol.rgb * sunTint * (vis * NdL * ggxD(NdH, alpha) * smithVis(NdL, NdV, alpha)) * F, vec3(40.0));
+            }
+            if (held.r + held.g + held.b > 0.0) {                 // glint of the carried light on polished texels
+                vec3 Hl = normalize(Lh + V);
+                float al = max(alpha, 0.03);
+                spec += min(PI * held * (ggxD(max(dot(Ns, Hl), 0.0), al) * smithVis(max(dot(Ns, Lh), 1e-3), NdV, al)) * schlick(g.sp.rgb, max(dot(V, Hl), 0.0)), vec3(8.0));
+            }
+            // view-dependent Fresnel for the environment term (damped by roughness)
+            vec3 Fr = g.sp.rgb + (max(vec3(1.0 - sqrt(alpha)), g.sp.rgb) - g.sp.rgb) * pow(1.0 - NdV, 5.0);
+            vec3 env;
+            if ((u1.z & 2u) != 0u && alpha < 0.35 && f1.z > 0.0 && texelPerfect && slot != 0xFFFFFFFFu
+                && cache[slot].key == g.k.x && (cache[slot].rmeta & 255u) != 0u) {
+                // texel-perfect + history: the temporally accumulated reflection written by pass B (one value per texel)
+                env = cache[slot].refl.rgb * f1.z;
+            } else if ((u1.z & 2u) != 0u && alpha < 0.35 && f1.z > 0.0) {
+                // fallback (cache full / history not available / per-pixel mode): trace here, no history.
+                // texel-perfect: seed from the texel id (same jitter for every pixel of a texel), origin = texel centre
+                uint rng = texelPerfect ? pcg(g.k.x ^ (u0.x * 0x9E3779B9u)) : pcg(idx ^ (u0.x * 0x9E3779B9u));
+                vec3 R = reflect(-V, Ns);
+                if (alpha > 0.004) R = normalize(mix(R, cosSample(R, rng), min(alpha * 1.6, 0.85)));
+                float below = dot(R, Ng) - 0.02;
+                if (below < 0.0) R = normalize(R - Ng * below);
+                vec3 o = (texelPerfect ? Pt : d * g.pos.w) + Ng * 0.003;
+                Hit rh;
+                if (traceMirror(o, R, 256.0, rh)) env = radianceAt(rh, R, o);
+                else env = skyRadiance(R);
+                env = min(env, vec3(24.0)) * f1.z;
+            } else {
+                env = E * ao;                                 // rough / no ray: blurred ambient lobe
+            }
+            spec += Fr * env;
+            diffW = metal ? vec3(0.0) : (vec3(1.0) - Fr);
+        }
+        vec3 diffAlb = g.alb.rgb * diffW;
+        // s-0544 snow glitter: bright snow texels (F0 marker + albedo) catch the sun like ice crystals, one spark = one texel
+        float spkS = uintBitsToFloat(fx.w);
+        if (spkS > 0.0 && pbr && !metal && dbg == 0u && vis > 0.0 && ((g.k.w >> 4u) & 15u) == 0u && g.pos.w < 110.0 && dot(Ng, L) > 0.0
+            && abs(g.sp.r * 255.0 - SNOW_F0_BYTE) < 0.3 && max(lightCol.r, max(lightCol.g, lightCol.b)) > 0.004) {
+            float bright = smoothstep(0.45, 0.7, min(g.alb.r, min(g.alb.g, g.alb.b)));
+            float near = 1.0 - smoothstep(40.0, 110.0, g.pos.w);
+            if (bright * near > 0.0) {
+                vec3 sk = snowSparkle(g.k.x, Ng, L, V, f1.w);
+                spec += min(lightCol.rgb * sunTint * (vis * 11.0 * spkS * bright * near) * sk, vec3(40.0));
+            }
+        }
+        localLight = E * ao + sunDiff + held;
+        vec3 sssAdd = vec3(0.0);
+        float sssAmt = float((g.k.z >> 8u) & 255u) * (1.0 / 255.0);
+        vec3 sssVis = vec3(0.0);
+        if (sssAmt > 0.0 && !metal) {
+            if (slot != 0xFFFFFFFFu && cache[slot].key == g.k.x && !tintTagged(cache[slot].refl.w)) sssVis = unpackTintSum(cache[slot].refl.w);
+            float back = max(dot(-Ng, L), 0.0);
+            float fwdS = 0.6 + 1.6 * pow(clamp(dot(V, -L), 0.0, 1.0), 3.0);      // forward scattering towards a viewer opposite the sun
+            vec3 tc = sqrt(g.alb.rgb);                                            // transmitted light takes the albedo colour
+            if ((g.k.z & 0x20000u) != 0u)       // thin sheet; the ambient share that comes through replaces reflected light, it is not added on top
+                sssAdd = tc * lightCol.rgb * (sssVis.r * back * fwdS * sssAmt) + (tc - diffAlb) * E * ao * (0.18 * sssAmt);
+            else sssAdd = lightCol.rgb * sssVis;   // solid: colour and falloff come out of the random walk
+        }
+        // s-0537 rain: what sees the sky soaks (darker), flat ground collects puddles: texels under a film of water that mirrors the world, one ray each
+        float soak = 1.0, film = 0.0;
+        vec3 filmL = vec3(0.0);
+        if (hl1.w > 0.01 && dbg == 0u && u1.w == 0u && Ng.y > -0.5 && g.alb.a <= 0.0 && !occluded(Pt + Ng * 0.06, vec3(0.0, 1.0, 0.0), 64.0)) {
+            bool flatTop = Ng.y > 0.9;
+            soak = 1.0 - (metal ? 0.0 : flatTop ? 0.40 : 0.26) * hl1.w;
+            if (flatTop) {
+                vec2 wp = vec2(float(int(u2.z) & 4095) + f3.x + Pt.x, float(int(u2.w) & 4095) + f3.z + Pt.z);
+                float lim = mix(0.86, 0.45, hl1.w);
+                film = smoothstep(lim, lim + 0.08, cloudNoise(wp * 0.23) * 0.6 + cloudNoise(wp * 0.71 + 31.0) * 0.4) * (1.0 - clamp(sssAmt * 1.6, 0.0, 0.8));
+                if (film > 0.02) {
+                    vec3 Nw = rainNormal(wp, f1.w);
+                    vec3 R = reflect(-V, Nw);
+                    R.y = max(R.y, 0.02);
+                    R = normalize(R);
+                    vec3 o = Pt + Ng * 0.003;
+                    Hit rh;
+                    if (traceMirror(o, R, 256.0, rh)) filmL = min(radianceAt(rh, R, o), vec3(4.0));
+                    else filmL = min(skyView(R), vec3(24.0));
+                    soak *= 1.0 - 0.30 * film;
+                    film *= 0.03 + 0.97 * pow(1.0 - clamp(dot(V, Nw), 0.0, 1.0), 4.0);
+                }
+            }
+        }
+        col = mix((diffAlb * (E * ao + sunDiff + held) + sssAdd) * soak + spec, filmL, film) + base * (g.alb.a * ((u2.x & 2048u) != 0u ? min(f0.y, 3.6) : f0.y));      // s-0534: lamps and lava LIGHT the world at full strength but are shown below the clipping point, so their texture stays visible
+        if (dbg == 1u) col = g.alb.rgb;
+        else if (dbg == 2u) col = Ns * 0.5 + 0.5;
+        else if (dbg == 3u) col = vec3(float(pcg(g.k.x) & 255u), float(pcg(g.k.x + 1u) & 255u), float(pcg(g.k.x + 2u) & 255u)) / 255.0;
+        else if (dbg == 4u) col = vec3(float(cnt) / 64.0);
+        else if (dbg == 5u) col = (E + lightCol.rgb * (vis * max(dot(Ng, L), 0.0))) * 0.25;
+        else if (dbg == 6u) col = vec3(sqrt(g.sp.w), dot(g.sp.rgb, vec3(0.3333)), ao);
+        else if (dbg == 8u) col = vec3(sssAmt, sssVis.r, 0.0);
+        else if (dbg == 11u) {       // s-0458 texel LOD level: grey = level 0, then green, cyan, blue, magenta, red
+            uint lv = (g.k.w >> 4u) & 15u;
+            vec3 lc[5] = vec3[5](vec3(0.35), vec3(0.2, 0.9, 0.2), vec3(0.1, 0.8, 0.9), vec3(0.2, 0.3, 1.0), vec3(0.9, 0.2, 0.9));
+            col = lv >= 5u ? vec3(1.0, 0.2, 0.1) : lc[lv];
+        }
+        else if (dbg == 7u) col = vec3((slot != 0xFFFFFFFFu && cache[slot].key == g.k.x) ? float(cache[slot].rmeta & 255u) / 64.0 : 0.0);
+        else if (dbg == 9u || dbg == 10u) {
+            // TexelAS views. 9: green = converged (relative standard error below target), red = still noisy (brighter = further away),
+            // blue = traced this frame. 10: paths traced this frame per texel / 16 (mean over the screen x 16 = average spp).
+            if (slot != 0xFFFFFFFFu && cache[slot].key == g.k.x) {
+                uvec4 st = cache[slot].st;
+                float n = float(cnt);
+                float se = sqrt(tasVarEff(uintBitsToFloat(st.x), n) / max(n, 1.0));
+                float r = se / max(ad0.z, 1e-3);
+                bool traced = (st.z >> 4u) == u0.x;
+                if (dbg == 10u) col = vec3(traced ? float(st.z & 15u) / 16.0 : 0.0);
+                else {
+                    col = r <= 1.0 ? vec3(0.0, 0.25 + 0.5 * r, 0.05) : vec3(min(0.4 + 0.2 * r, 1.0), 0.05, 0.0);
+                    if (traced) col.b = 0.8;
+                }
+            } else col = vec3(0.0);
+        }
+    }
+
+    // s-0576: terrain LOD water / ice. Same mirror term as the real surfaces in traceDielectric() (water: Fresnel x reflection scale, ice: two faces), so
+    // the sea and frozen lakes beyond the loaded chunks reflect the sky and the shore instead of being matte paint.
+    if (dbg == 0u && u1.w == 0u && (g.k.z & 0x28u) != 0u && (g.k.z & 1u) != 0u) {
+        bool ice = (g.k.z & 32u) != 0u;
+        vec3 n = vec3(0.0, 1.0, 0.0), V = normalize(-g.pos.xyz);
+        float F = fresnelD(dot(n, V), 1.0, ice ? IOR_ICE : IOR_WATER);
+        if (ice) F = 2.0 * F / (1.0 + F);
+        float vanillaWater = !ice && water0.y > 0.5 ? 1.0 : 0.0;          // the vanilla look adds its mirror without dimming what is below
+        if (vanillaWater > 0.5) {       // the same water sprite layer as the real surface (mean of water_still: grey 0.69, alpha 0.7), so the ring seam matches
+            float lvl = clamp(lightCol.w * mix(0.30, 1.0, lightDir.w), 0.0, 1.0);
+            col = g.alb.rgb * pow(0.69 * (0.25 + 0.75 * lvl), 2.2) * 0.7 + col * 0.3;
+        }
+        vec3 env = min(reflectEnv(g.pos.xyz + n * 0.01, reflect(-V, n), 256.0), vec3(24.0));
+        col = col * (1.0 - F * (1.0 - vanillaWater)) + env * (F * (ice ? 1.0 : water1.y));
+    }
+
+    // s-0565: glass, ice and water in front of whatever the primary ray hit (or the sky), with refraction (traceDielectric)
+    if (dbg == 0u) {
+        float tSolid = ((g.k.z & 1u) != 0u) ? g.pos.w : 4096.0;
+        Hit first;
+        bool any = traceTransl(vec3(0.0), d, tSolid, true, first);
+        if (any || u1.w != 0u) col = traceDielectric(d, tSolid, col, (g.k.z & 5u) == 1u ? g.k.x : 0u, localLight, p, idx, fogDist);
+    }
+
+    if (dbg == 0u && u1.w == 0u) {
+        if ((u2.x & 4u) != 0u) {
+            // camera inside lava: short-range opaque orange fog
+            vec3 att = exp(-vec3(0.9, 1.7, 3.2) * min(fogDist, 12.0));
+            col = col * att + vec3(1.0, 0.28, 0.04) * (vec3(1.0) - att);
+        } else if ((u2.x & 2u) != 0u && u2.y > 0u) {
+            uint frng = pcg(idx ^ (u0.x * 0x85EBCA6Bu));
+            if ((u2.x & 8192u) != 0u) {
+                vec4 fx = fogLookup((vec2(p) + 0.5) / vec2(float(W), float(H)), min(fogDist, 160.0));
+                col = col * fx.a + fx.rgb;
+            } else if ((u2.x & 8u) != 0u) col = applyFogCached(col, d, min(fogDist, 160.0), frng);
+            else col = applyFog(col, d, min(fogDist, 160.0), frng);
+        }
+    }
+
+    if (dbg >= 1u && dbg <= 4u || dbg == 6u || dbg == 7u || dbg == 8u || dbg == 11u) {
+        col = pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2));
+    } else {
+        if ((u2.x & 4096u) != 0u && dbg == 0u && ((p.x | p.y) & 3) == 0) {        // auto exposure: log-average of every 16th pixel, centre weighted
+            float ll = clamp(log2(dot(col, vec3(0.2126, 0.7152, 0.0722)) + 1e-5), -12.0, 6.0) + 12.0;
+            vec2 cq = vec2(p) / vec2(float(W), float(H)) - 0.5;
+            uint wq = 1u + uint(3.0 * max(0.0, 1.0 - 2.0 * length(cq)));
+            atomicAdd(meterSum, uint(ll * 64.0) * wq);
+            atomicAdd(meterN, wq);
+            atomicAdd(meterLin, uint(min(dot(col, vec3(0.2126, 0.7152, 0.0722)), 6.0) * 256.0) * wq);
+        }
+        col = pow(toneMap(col * f0.x), vec3(1.0 / 2.2));
+    }
+    uvec3 c = uvec3(clamp(col, 0.0, 1.0) * 255.0 + 0.5);
+    outPix[idx] = c.r | (c.g << 8) | (c.b << 16) | (255u << 24);
+    // s-0537: view depth in blocks behind the colour image: the presenter turns it into GL depth, so particles, rain and outlines are hidden by the traced surfaces
+    outPix[uint(W * H) + idx] = floatBitsToUint((g.k.z & 1u) != 0u ? g.pos.w * dot(d, camFwd.xyz) : 1e9);
+}

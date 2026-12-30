@@ -1,0 +1,44 @@
+# s-0535 (t-0192): the four presets in a real forest at render distance 14, standing and gliding.
+worldn tx_rtx
+waitsec 4
+rt on
+fps 260
+hud on
+cmd gamerule doDaylightCycle false
+cmd gamerule doWeatherCycle false
+cmd gamerule doMobSpawning false
+cmd weather clear
+cmd time set 5000
+preset 3
+gobiome minecraft:forest 200 4
+mark
+waitsec 28
+preset 0
+waitsec 4
+log --- 0 Performance still
+waitsec 5
+log --- 0 Performance glide
+glide 0.28 0.05 1.2 7
+tpback
+preset 1
+waitsec 4
+log --- 1 Balanced still
+waitsec 5
+log --- 1 Balanced glide
+glide 0.28 0.05 1.2 7
+tpback
+preset 2
+waitsec 5
+log --- 2 Quality still
+waitsec 5
+log --- 2 Quality glide
+glide 0.28 0.05 1.2 7
+tpback
+preset 3
+waitsec 7
+log --- 3 Ultimate still
+waitsec 5
+log --- 3 Ultimate glide
+glide 0.28 0.05 1.2 7
+tpback
+quit

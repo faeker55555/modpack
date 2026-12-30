@@ -1,0 +1,181 @@
+# s-0537: one small set per feature on a superflat world, each shot once without and once with it.
+world tx_fx
+waitsec 3
+rt on
+preset 2
+fps 260
+dynres off
+res 1.0
+cmd gamerule doDaylightCycle false
+cmd gamerule doWeatherCycle false
+cmd gamerule doMobSpawning false
+cmd weather clear
+# --- hall with stained glass, morning sun from the east
+cmd fill 0 -61 0 20 -50 16 stone_bricks hollow
+cmd fill 0 -61 0 20 -61 16 smooth_quartz
+cmd fill 20 -58 2 20 -52 3 red_stained_glass
+cmd fill 20 -58 5 20 -52 6 yellow_stained_glass
+cmd fill 20 -58 8 20 -52 9 lime_stained_glass
+cmd fill 20 -58 11 20 -52 12 light_blue_stained_glass
+cmd fill 20 -58 14 20 -52 14 magenta_stained_glass
+cmd fill 20 -55 2 20 -55 3 orange_stained_glass
+cmd fill 20 -55 8 20 -55 9 cyan_stained_glass
+cmd fill 20 -55 11 20 -55 12 blue_stained_glass
+cmd fill 9 -60 4 9 -52 4 chiseled_stone_bricks
+cmd fill 9 -60 12 9 -52 12 chiseled_stone_bricks
+# --- dungeon
+cmd fill 40 -61 0 64 -53 20 deepslate_bricks hollow
+cmd fill 40 -61 0 64 -61 20 polished_deepslate
+cmd fill 47 -60 5 47 -54 5 deepslate_tiles
+cmd fill 47 -60 14 47 -54 14 deepslate_tiles
+cmd fill 54 -60 7 54 -54 7 deepslate_tiles
+cmd fill 54 -60 13 54 -54 13 deepslate_tiles
+cmd fill 59 -60 2 59 -58 18 iron_bars
+cmd fill 59 -60 9 59 -58 11 air
+cmd setblock 51 -60 16 gold_block
+cmd setblock 50 -60 3 chest
+cmd setblock 52 -60 4 barrel
+cmd setblock 57 -60 5 iron_block
+# --- street for the rain
+cmd fill 80 -61 0 124 -61 26 cobblestone
+cmd fill 80 -61 11 124 -61 15 stone_bricks
+cmd fill 84 -60 1 93 -55 8 spruce_planks hollow
+cmd fill 86 -59 8 87 -58 8 glowstone
+cmd fill 90 -59 8 91 -58 8 glowstone
+cmd fill 100 -60 1 109 -54 8 bricks hollow
+cmd fill 102 -59 8 103 -58 8 shroomlight
+cmd fill 106 -59 8 107 -58 8 sea_lantern
+cmd setblock 97 -60 9 oak_fence
+cmd setblock 97 -59 9 oak_fence
+cmd setblock 97 -58 9 lantern
+cmd setblock 97 -60 18 oak_fence
+cmd setblock 97 -59 18 oak_fence
+cmd setblock 97 -58 18 soul_lantern
+# --- pool
+cmd fill 138 -60 -2 158 -55 18 stone
+cmd fill 140 -60 0 156 -60 16 sand
+cmd fill 140 -59 0 156 -55 16 water
+cmd fill 149 -59 4 150 -58 5 prismarine_bricks
+cmd fill 152 -59 10 152 -57 10 quartz_pillar
+cmd setblock 148 -59 11 brain_coral_block
+cmd setblock 147 -59 7 tube_coral_block
+# --- wall with fire
+cmd fill -40 -61 -4 -28 -61 16 stone
+cmd fill -28 -60 -4 -28 -55 16 stone_bricks
+cmd fill -36 -55 -4 -28 -55 16 spruce_planks
+cmd setblock -29 -58 3 wall_torch[facing=west]
+cmd setblock -29 -58 9 wall_torch[facing=west]
+cmd setblock -30 -60 8 campfire
+cmd setblock -30 -60 3 soul_campfire
+# --- flower bed, one step away
+cmd fill -66 -61 -4 -50 -61 13 grass_block
+cmd setblock -60 -60 3 short_grass
+cmd setblock -60 -60 4 poppy
+cmd setblock -60 -60 5 fern
+cmd setblock -60 -60 6 cornflower
+cmd setblock -59 -60 2 tall_grass[half=lower]
+cmd setblock -59 -59 2 tall_grass[half=upper]
+cmd setblock -59 -60 3 oxeye_daisy
+cmd setblock -59 -60 5 allium
+cmd setblock -59 -60 7 rose_bush[half=lower]
+cmd setblock -59 -59 7 rose_bush[half=upper]
+cmd setblock -58 -60 4 lilac[half=lower]
+cmd setblock -58 -59 4 lilac[half=upper]
+cmd setblock -58 -60 6 blue_orchid
+cmd setblock -57 -60 3 oak_sapling
+cmd setblock -57 -60 5 sunflower[half=lower]
+cmd setblock -57 -59 5 sunflower[half=upper]
+waitsec 2
+gui off
+# 0 plants: texel purity
+cmd time set 3000
+cmd tp @s -61.7 -60 4.7 -90 20
+waitsec 14
+shot plants
+# 1 stained glass
+cmd time set 1400
+fx glass off
+cmd tp @s 2.5 -60 8.5 -90 14
+waitsec 14
+shot glass_off
+fx glass on
+waitsec 14
+shot glass_on
+# menus: inventory and options keep tracing, pause freezes the picture
+gui on
+screen inventory
+waitsec 3
+shot menu_inventory
+screen options
+waitsec 3
+shot menu_options
+screen pause
+waitsec 2
+shot menu_pause
+screen none
+gui off
+# 2 light in the hand
+cmd time set 18000
+cmd tp @s 42.5 -60 10.5 -90 6
+cmd summon villager 52.5 -60 10.5 {NoAI:1b,Rotation:[90f,0f],CustomName:'"Jensen"',CustomNameVisible:1b}
+cmd item replace entity @s weapon.mainhand with torch
+fx held off
+waitsec 14
+shot held_off
+fx held on
+waitsec 5
+shot held_torch
+cmd item replace entity @s weapon.mainhand with soul_lantern
+gui on
+waitsec 5
+shot held_soul
+gui off
+cmd item replace entity @s weapon.mainhand with air
+# 3 rain
+cmd time set 13300
+cmd tp @s 116.5 -60 16.5 110 9
+waitsec 10
+shot rain_dry
+cmd weather rain
+fx overlay off
+fx wet off
+waitsec 12
+shot rain_off
+fx overlay on
+fx wet on
+waitsec 22
+shot rain_on
+cmd weather clear
+# 4 water
+cmd time set 5000
+fx caustics off
+fx glass off
+cmd tp @s 142.5 -58 8.5 -90 12
+waitsec 16
+shot water_off
+fx glass on
+fx caustics on
+waitsec 10
+shot water_on
+# 5 fire, cracks, outline
+cmd time set 18000
+cmd tp @s -32.2 -60 6.0 -90 -4
+waitsec 12
+gui on
+waitsec 6
+fx overlay off
+wait 10
+shot fire_off
+fx overlay on
+crack 6
+waitsec 2
+shot fire_on
+# same view through the full override path
+fx override on
+waitsec 3
+crack 6
+wait 10
+shot fire_override
+fx override off
+wait 10
+quit

@@ -1,0 +1,10 @@
+world
+waitsec 3
+usage sable spawn platform
+usage sable spawn block
+usage sable spawn sphere
+usage sable assemble cube
+usage sable assemble connected
+usage sable assemble area
+usage flywheel
+quit

@@ -1,0 +1,60 @@
+# s-0535: player-like tour. Walking, wandering and flick shots in a real forest; the same again with the new texel features off (classic),
+# so the spike metric has a before and after. Every label starts a phase; `./mcrun.sh report` turns the log into the table.
+worldn tx_rtx
+waitsec 4
+rt on
+fps 260
+hud off
+cmd gamerule doDaylightCycle false
+cmd gamerule doWeatherCycle false
+cmd gamerule doMobSpawning false
+cmd weather clear
+cmd time set 5000
+preset 2
+gobiome minecraft:forest 200 4
+mark
+waitsec 22
+jitter 0.12
+log --- still rtx
+waitsec 6
+log --- walk rtx
+walkto 18 26 4.6
+log --- wander rtx
+wander 14 4.3
+log --- flicks rtx
+flick 120 5
+waitsec 3
+flick -155 4
+waitsec 3
+flick 95 3
+waitsec 2
+flick -70 2
+waitsec 3
+log --- fly rtx
+flyto -30 40 7 12
+waitsec 3
+tpback
+waitsec 6
+hud off
+wait 5
+shot tour_rtx
+log --- still classic
+rtx off
+waitsec 10
+log --- walk classic
+walkto 18 26 4.6
+log --- wander classic
+wander 14 4.3
+log --- flicks classic
+flick 120 5
+waitsec 3
+flick -155 4
+waitsec 3
+flick 95 3
+waitsec 2
+flick -70 2
+waitsec 3
+tpback
+waitsec 5
+shot tour_classic
+quit

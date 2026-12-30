@@ -1,0 +1,51 @@
+# s-0453: in-game autotest of the TexelRT voxel-hull far-LOD (t-0185 follow-up, "test it ingame").
+# baseline: DISPLAY_OVERRIDE=:99 ./mcrun.sh start aero autotest/lod_ingame.txt
+# LOD on:   DISPLAY_OVERRIDE=:99 MC_JVM="-Dtexelrt.voxelLod=true -Dtexelrt.lodDistance=8 -Dtexelrt.lodCell=4 -Dtexelrt.lodMinRatio=4 -Dtexelrt.lodStats=true" ./mcrun.sh start aero autotest/lod_ingame.txt
+# Scene: superflat, camera at (8,-60,8) looking east (+x). Vanilla blocks only; objects 5 to 92 blocks away.
+world
+waitsec 3
+cmd gamemode creative
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd gamerule doWeatherCycle false
+cmd weather clear
+cmd tp @s 8 -60 8 -90 0
+# near detail, 5-9 blocks from the camera (mostly full geometry even with LOD on)
+cmd fill 13 -60 12 16 -55 16 minecraft:stone_bricks
+cmd setblock 13 -59 12 minecraft:oak_stairs[facing=east]
+cmd setblock 16 -58 14 minecraft:glowstone
+cmd fill 14 -54 13 15 -53 15 minecraft:oak_leaves[persistent=true]
+# tower at x=28..32 (20-24 blocks away)
+cmd fill 28 -60 6 32 -48 10 minecraft:stone_bricks
+cmd fill 29 -47 7 31 -46 9 minecraft:cobblestone_wall
+cmd setblock 28 -52 6 minecraft:glowstone
+cmd fill 30 -51 8 30 -49 8 minecraft:oak_planks
+# leaf arbor at x=40..48 (32-40 blocks away)
+cmd fill 40 -60 -10 48 -52 -4 minecraft:oak_leaves[persistent=true]
+cmd setblock 44 -51 -7 minecraft:glowstone
+# low wall at x=56..66 (48-58 blocks away)
+cmd fill 56 -60 0 66 -54 4 minecraft:cobblestone
+cmd fill 57 -53 1 65 -53 3 minecraft:cobblestone_wall
+cmd fill 60 -56 2 62 -56 2 minecraft:glowstone
+# tall pillar at x=80..84 (72-76 blocks away)
+cmd fill 80 -60 10 84 -46 14 minecraft:stone_bricks
+cmd setblock 81 -50 11 minecraft:glowstone
+# far leaf block at x=92..100 (84-92 blocks away)
+cmd fill 92 -60 -12 100 -50 -4 minecraft:oak_leaves[persistent=true]
+waitsec 4
+stat
+shot lod_scene_vanilla
+rt on
+waitsec 9
+stat
+shot lod_scene_rt_a
+waitsec 6
+shot lod_scene_rt_b
+view 3
+waitsec 2
+shot lod_scene_rt_texelids
+view 8
+waitsec 3
+shot lod_scene_rt_after
+log lod_ingame script end
+quit

@@ -1,0 +1,83 @@
+# s-0534: real places in a NORMAL world (seed 1234), old renderer against new, standing still and flying, plus scene captures for the harness.
+worldn tx_rtx
+waitsec 4
+rt on
+fps 260
+hud on
+dynres off
+res 1.0
+cmd gamerule doDaylightCycle false
+cmd gamerule doWeatherCycle false
+cmd gamerule doMobSpawning false
+cmd weather clear
+gobiome minecraft:forest 200 4
+mark
+cmd time set 5000
+waitsec 28
+log --- FOREST NOON classic still
+rtx off
+waitsec 6
+gui off
+hud off
+wait 5
+shot forest_noon_old
+hud on
+log --- FOREST NOON classic glide
+glide 0.28 0.05 1.2 6
+tpback
+waitsec 5
+log --- FOREST NOON rtx still
+rtx on
+waitsec 6
+hud off
+wait 5
+shot forest_noon_new
+capture
+hud on
+log --- FOREST NOON rtx glide
+glide 0.28 0.05 1.2 6
+tpback
+waitsec 4
+log --- FOREST NOON rtx fast flight
+glide 0.9 0 0 10
+tpback
+cmd time set 12200
+waitsec 9
+hud off
+wait 5
+shot forest_dusk_new
+capture
+gobiome minecraft:plains 215 6
+cmd time set 18000
+waitsec 26
+shot village_night_new
+capture
+rtx off
+waitsec 7
+shot village_night_old
+rtx on
+gobiome minecraft:beach 270 2
+cmd time set 12300
+waitsec 24
+shot shore_sunset_new
+capture
+tpback
+waitsec 10
+gocave 120 5
+waitsec 20
+hud on
+log --- CAVE rtx still
+waitsec 3
+hud off
+wait 5
+shot cave_new
+capture
+rtx off
+waitsec 7
+shot cave_old
+rtx on
+gonether 45 4
+waitsec 28
+shot nether_new
+capture
+quit

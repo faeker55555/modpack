@@ -1,0 +1,27 @@
+name: Bug Report
+description: Report an issue with the bootstrapper, modpack, or TexelRT
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - mods/bootstrapper
+        - mods/neoforge_pt (TexelRT)
+        - pack/manifest.json
+        - docs / CI
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce & logs
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: OS / GPU / NeoForge version
+      placeholder: Linux x86_64, RTX 3060, NeoForge 21.1.268

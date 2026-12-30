@@ -1,0 +1,39 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "FaekPack Manifest",
+  "type": "object",
+  "required": ["schemaVersion", "packId", "packName", "packVersion", "minecraft", "neoforge", "profiles", "entries"],
+  "properties": {
+    "schemaVersion": { "type": "integer", "const": 1 },
+    "packId": { "type": "string", "minLength": 1 },
+    "packName": { "type": "string", "minLength": 1 },
+    "packVersion": { "type": "string", "minLength": 1 },
+    "minecraft": { "type": "string", "const": "1.21.1" },
+    "neoforge": { "type": "string", "minLength": 1 },
+    "profiles": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "kind", "targetPath", "url", "side", "profiles"],
+        "properties": {
+          "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]*$" },
+          "name": { "type": "string", "minLength": 1 },
+          "kind": { "type": "string", "enum": ["mod", "resourcepack", "shaderpack", "config"] },
+          "targetPath": { "type": "string", "minLength": 1 },
+          "url": { "type": "string", "pattern": "^https://" },
+          "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "sha512": { "type": "string", "pattern": "^[0-9a-f]{128}$" },
+          "size": { "type": "integer", "minimum": 1 },
+          "side": { "type": "string", "enum": ["both", "client", "server"] },
+          "profiles": { "type": "array", "items": { "type": "string" } },
+          "overwrite": { "type": "boolean" },
+          "optional": { "type": "boolean" }
+        }
+      }
+    }
+  }
+}

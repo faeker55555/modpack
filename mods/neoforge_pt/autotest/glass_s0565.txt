@@ -1,0 +1,109 @@
+# s-0565 (u-0114): glass / ice / water refraction review. Striped floor and backdrop behind the panes make bending visible.
+world tx_ice
+waitsec 3
+rt on
+preset 2
+fps 260
+dynres off
+res 1.0
+hud on
+cmd gamerule doDaylightCycle false
+cmd gamerule doWeatherCycle false
+cmd gamerule doMobSpawning false
+cmd weather clear
+cmd fill -4 -60 -20 40 -50 30 air
+cmd fill -4 -60 31 56 -50 40 air
+cmd fill 41 -60 -20 62 -44 30 air
+cmd fill -4 -61 -20 40 -61 30 smooth_stone
+cmd fill -4 -61 -20 40 -61 -19 white_concrete
+cmd fill -4 -61 -16 40 -61 -15 white_concrete
+cmd fill -4 -61 -12 40 -61 -11 white_concrete
+cmd fill -4 -61 -8 40 -61 -7 white_concrete
+cmd fill -4 -61 -4 40 -61 -3 white_concrete
+cmd fill -4 -61 0 40 -61 1 white_concrete
+cmd fill -4 -61 4 40 -61 5 white_concrete
+cmd fill -4 -61 8 40 -61 9 white_concrete
+cmd fill -4 -61 12 40 -61 13 white_concrete
+cmd fill -4 -61 16 40 -61 17 white_concrete
+cmd fill -4 -61 20 40 -61 21 white_concrete
+cmd fill -4 -61 24 40 -61 25 white_concrete
+cmd fill -4 -61 28 40 -61 29 white_concrete
+cmd fill 16 -60 0 16 -55 0 red_wool
+cmd fill 16 -60 1 16 -55 1 yellow_wool
+cmd fill 16 -60 2 16 -55 2 lime_wool
+cmd fill 16 -60 3 16 -55 3 blue_wool
+cmd fill 16 -60 4 16 -55 4 white_wool
+cmd fill 16 -60 5 16 -55 5 black_wool
+cmd fill 16 -60 6 16 -55 6 orange_wool
+cmd fill 16 -60 7 16 -55 7 purple_wool
+cmd fill 16 -60 8 16 -55 8 red_wool
+cmd fill 16 -60 9 16 -55 9 yellow_wool
+cmd fill 16 -60 10 16 -55 10 lime_wool
+cmd fill 16 -60 11 16 -55 11 blue_wool
+cmd fill 16 -60 12 16 -55 12 white_wool
+cmd fill 16 -60 13 16 -55 13 black_wool
+cmd fill 16 -60 14 16 -55 14 orange_wool
+cmd fill 16 -60 15 16 -55 15 purple_wool
+cmd fill 16 -60 16 16 -55 16 red_wool
+cmd fill 16 -60 17 16 -55 17 yellow_wool
+cmd fill 16 -60 18 16 -55 18 lime_wool
+cmd fill 16 -60 19 16 -55 19 blue_wool
+cmd fill 16 -60 20 16 -55 20 white_wool
+cmd fill 16 -60 21 16 -55 21 black_wool
+cmd fill 16 -60 22 16 -55 22 orange_wool
+cmd fill 16 -60 23 16 -55 23 purple_wool
+cmd fill 16 -60 24 16 -55 24 red_wool
+cmd fill 16 -60 25 16 -55 25 yellow_wool
+cmd fill 9 -60 1 11 -58 3 glass
+cmd fill 9 -60 6 9 -57 8 glass_pane
+cmd fill 9 -60 11 10 -58 13 ice
+cmd fill 9 -60 16 9 -57 18 light_blue_stained_glass
+cmd fill 9 -60 21 9 -57 23 lime_stained_glass
+cmd fill 3 -60 -14 13 -58 -4 glass
+cmd fill 4 -60 -13 12 -58 -5 water
+cmd fill 4 -61 -13 12 -61 -5 sand
+cmd fill 4 -61 -13 4 -61 -5 red_concrete
+cmd fill 6 -61 -13 6 -61 -5 red_concrete
+cmd fill 8 -61 -13 8 -61 -5 red_concrete
+cmd fill 10 -61 -13 10 -61 -5 red_concrete
+cmd fill 12 -61 -13 12 -61 -5 red_concrete
+cmd fill 14 -60 -14 14 -55 -4 bricks
+waitsec 2
+gui off
+cmd time set 4000
+cmd tp @s 2.5 -60 4.5 -90 4
+waitsec 14
+hud off
+wait 6
+shot g_a_cube_pane
+cmd tp @s 3.5 -60 17.5 -80 2
+waitsec 8
+shot g_b_ice_stained
+cmd tp @s 6.5 -60 -1.0 -55 8
+waitsec 8
+shot g_c_cube_angle
+cmd tp @s -0.5 -57 -9 -90 22
+waitsec 10
+shot g_d_pool_side
+cmd tp @s 3.6 -56.9 -9 -90 48
+waitsec 8
+shot g_e_pool_top
+cmd tp @s 5.5 -60 -9 -90 -8
+waitsec 8
+shot g_f_underwater
+cmd fill -4 -60 23 -4 -56 29 black_concrete
+cmd fill -2 -60 23 -2 -57 29 glass
+cmd tp @s 0.5 -60 26.5 90 5
+waitsec 8
+shot m_a_selfglass
+cmd tp @s 3.7 -56.9 -9 -90 62
+waitsec 8
+shot m_b_selfwater
+cmd tp @s 7.0 -59.4 2.2 -90 10
+waitsec 8
+shot g_g_cube_close
+hud on
+waitsec 6
+shot g_h_hud
+log AUTOTEST glass review done
+quit
