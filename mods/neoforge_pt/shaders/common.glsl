@@ -96,6 +96,8 @@ layout(set = 0, binding = 6, std140) uniform Frame {
     vec4 hl0;      // s-0537 light in the player's hand: xyz position (camera relative), w reach in blocks (0 = none)
     vec4 hl1;      // rgb its colour x strength (E/pi at one block), w rain wetness 0..1
     uvec4 fx;      // x: 1 sunlight is filtered by glass and water, 2 caustics; y: 1 = stained glass or ice is near (coloured shafts); z: float bits, strength of the caustics; w: float bits, snow glitter strength (0 = off)
+    ivec4 lodOrigin;       // xy: origin chunk (camChunkX - 32, camChunkZ - 32); zw: real sections [minY, maxY]
+    uvec4 lodMask[32];     // 64x64 chunk bitmask of fully resident real chunks (suppresses LoD inside real geometry)
 };
 // s-0368: the atlas texture is the original block atlas in its top part plus every frame of every animated sprite below it.
 // `animId` (the vertex `pad` field, 0 = static) selects the frame at the current time (f1.w); frames come in mcmeta order.
@@ -421,6 +423,16 @@ bool candidateSolidX(rayQueryEXT rq, bool cullOneSided) {
     if ((a.info & INFO_WATER) != 0u) return false;      // water is only visible to traceWater()
     if ((a.info & INFO_SELF) != 0u && !gMirror) return false;
     if ((a.info & INFO_FLAT) != 0u) {
+        // Real-chunk exclusion: never draw LoD inside a chunk whose real sections are resident in [lodOrigin.z, lodOrigin.w]
+        int mcx = ((sec[s].ox + int(floor(a.u))) >> 4) - lodOrigin.x;
+        int mcz = ((sec[s].oz + int(floor(a.v))) >> 4) - lodOrigin.y;
+        if (mcx >= 0 && mcx < 64 && mcz >= 0 && mcz < 64) {
+            uint midx = uint(mcz * 64 + mcx);
+            if ((lodMask[midx >> 7u][(midx >> 5u) & 3u] & (1u << (midx & 31u))) != 0u) {
+                float wy = (1.0 - bc.x - bc.y) * a.y + bc.x * b.y + bc.y * c.y;
+                if (wy >= float(lodOrigin.z) && wy <= float(lodOrigin.w)) return false;
+            }
+        }
         // terrain LOD cell (s-0459): visible only while its centre lies in its distance ring [lo, hi); level 0 starts where the real sections end (evB[0].z),
         // level j ends at base * 2^j (evB[1].z) + 4 cells overlap so a ring never leaves a hole; nothing beyond evB[2].z
         int lv = int(a.pad & 255u);            // s-0576: bits 8.. = LOD material

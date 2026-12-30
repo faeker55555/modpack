@@ -57,7 +57,7 @@ public final class RtRenderer implements AutoCloseable {
     private final int[] animTable = new int[MAX_ANIMS * 4];
     private int animCount = 0;
     private float animUvScale = 1f;
-    private static final int UBO_SIZE = 208 + 16 + EV_RING * 32 + 32 + 32 + 16 + MAX_ANIMS * 16 + 48;   // + water0/1 (s-0367), anim0 + anim[] (s-0368)
+    private static final int UBO_SIZE = 208 + 16 + EV_RING * 32 + 32 + 32 + 16 + MAX_ANIMS * 16 + 48 + 16 + 512;   // + lodOrigin + lodMask[32]
     /** Volumetric fog cell cache: 2^19 cells of 32 bytes (mirrors FOG_MASK in common.glsl). */
     private static final long FOG_BYTES = (1L << 19) * 32L;
     /** Emissive triangle light list: header (16 bytes) + MAX_LIGHTS * 5 vec4. */
@@ -149,6 +149,8 @@ public final class RtRenderer implements AutoCloseable {
     private final Map<Long, Section> lodSections = new HashMap<>();
     private int lodPut = -1;
     private float lodInner, lodBase, lodMax;
+    private int lodRealOx, lodRealOz, lodRealMinY, lodRealMaxY;
+    private final int[] lodRealMask = new int[128];
     private int frameIndex = 0;
     private boolean cacheCleared = false;
     private int cacheBits = DEFAULT_CACHE_BITS;
@@ -423,6 +425,11 @@ public final class RtRenderer implements AutoCloseable {
 
     /** Terrain LOD ring (blocks): level 0 starts at inner, level j ends at base * 2^j, nothing beyond max. Also goes into the UBO (evB[0..2].z). */
     public void setLodRing(float inner, float base, float max) { lodInner = inner; lodBase = base; lodMax = max; }
+    public void setLodRealMask(int ox, int oz, int minY, int maxY, int[] mask) {
+        lodRealOx = ox; lodRealOz = oz; lodRealMinY = minY; lodRealMaxY = maxY;
+        if (mask == null) java.util.Arrays.fill(lodRealMask, 0);
+        else System.arraycopy(mask, 0, lodRealMask, 0, Math.min(mask.length, lodRealMask.length));
+    }
 
     public int lodTileCount() { return lodSections.size(); }
 
@@ -1563,6 +1570,8 @@ public final class RtRenderer implements AutoCloseable {
         putVec(b, p.heldPos, p.heldRadius);
         putVec(b, p.heldColor, Math.max(0f, Math.min(1f, p.wetness)));
         b.putInt((p.sunFilter ? 1 : 0) | (p.caustics ? 2 : 0)).putInt(p.sunFilter && glassNear ? 1 : 0).putInt(Float.floatToRawIntBits(Math.max(0f, Math.min(1f, p.causticStrength)))).putInt(Float.floatToRawIntBits(Math.max(0f, Math.min(2f, p.snowSparkle))));
+        b.putInt(lodRealOx).putInt(lodRealOz).putInt(lodRealMinY).putInt(lodRealMaxY);
+        for (int i = 0; i < 128; i++) b.putInt(lodRealMask[i]);
         b.clear();
     }
 

@@ -16,6 +16,7 @@ A NeoForge **1.21.1** (`21.1.268`) modpack megarepo built around **Create + Crea
    - On first launch, the bootstrapper downloads all pack mods (`Create`, `Create Aeronautics`, `Sable`, `TexelRT`, `JEI`, `FerriteCore`, plus `SPBR Legacy` labPBR textures) into your instance folder and loads them automatically.
    - Use `/faekpack status` in-game to inspect sync state, or `/faekpack profile <minimal|default|full>` to switch profiles.
    - Press `F8` in-game for TexelRT presets (`Performance`, `Balanced`, `Quality`, `Ultimate`), `F9` to toggle path tracing, and `F10` to cycle debug views.
+   - Press `F6` to capture a screenshot and report a bug directly to GitHub Issues (or `F12` to record an MP4 clip, or click `Report Issue...` in the Pause menu; `/faekpack issue` for commands).
 
 ### Standalone CLI / Dedicated Server
 

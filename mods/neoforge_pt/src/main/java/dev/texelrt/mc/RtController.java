@@ -166,12 +166,15 @@ public final class RtController {
             renderer.resetCache();
         }
         knownGpu.clear();
+        emptySections.clear();
         if (terrainLod != null) terrainLod.clear();
         lastLevel = null;
         lastShown = flightView = null;
     }
 
     private final Set<Long> knownGpu = new HashSet<>();
+    private final Set<Long> emptySections = new HashSet<>();
+    private final int[] lodRealMask = new int[128];
 
     /** Whatever the workers still return belongs to an old world or an old atlas. */
     private void forgetMeshing() {
@@ -437,6 +440,7 @@ private void processDirty(ClientLevel level) {
         if (old == null) queueNeighbours(k);
         if (d.vertexCount() == 0) {
             dropGpu(k);
+            emptySections.add(k);
             if (geom != null) latestJob.put(k, -1);
             return old == null ? MESH_NONE : MESH_DROPPED;
         }
@@ -467,7 +471,7 @@ private void drainMeshed(ClientLevel level) {
         if (geom != null && (lj == null || lj != m.job())) return;      // superseded: the helper can finish jobs out of order
         latestJob.remove(k);
         renderer.putSection(k, m.sx() << 4, m.sy() << 4, m.sz() << 4, m.verts(), m.nOpaque(), m.nCutout());
-        if (m.nOpaque() + m.nCutout() > 0) knownGpu.add(k); else knownGpu.remove(k);
+        if (m.nOpaque() + m.nCutout() > 0) { knownGpu.add(k); emptySections.remove(k); } else { knownGpu.remove(k); emptySections.add(k); }
         sectionDone(k);
     }
 
@@ -568,6 +572,7 @@ private void queueNeighbours(long k) {
         if (old == null) queueNeighbours(k);
         if (r.vertexCount() == 0) {
             dropGpu(k);
+            emptySections.add(k);
             if (geom != null) latestJob.put(k, -1);      // results of older jobs of this section are stale now
             return old == null ? MESH_NONE : MESH_DROPPED;
         }
@@ -583,6 +588,7 @@ private void queueNeighbours(long k) {
     }
 
     private void dropGpu(long k) {
+        emptySections.remove(k);
         if (renderer != null && knownGpu.remove(k)) renderer.removeSection(k);
         if (geom != null) geom.forget(sx(k), sy(k), sz(k));
         latestJob.remove(k);
@@ -932,10 +938,46 @@ private void queueNeighbours(long k) {
         if (!RtConfig.TERRAIN_LOD.get() || maxD <= inner) {
             terrainLod.clear();
             renderer.setLodRing(0f, 0f, 0f);
+            renderer.setLodRealMask(0, 0, 0, -1, null);
             return;
         }
         terrainLod.update(level, p.camX, p.camZ, inner, maxD);
         renderer.setLodRing((float) inner, (float) terrainLod.base(), (float) maxD);
+        updateLodRealMask(level, p);
+    }
+
+    private void updateLodRealMask(ClientLevel level, FrameParams p) {
+        int cx = (int) Math.floor(p.camX) >> 4, cz = (int) Math.floor(p.camZ) >> 4, cy = (int) Math.floor(p.camY) >> 4;
+        int R = RtConfig.RADIUS_CHUNKS.get(), V = RtConfig.VERTICAL_SECTIONS.get();
+        int minSec = Math.max(level.getMinSection(), cy - V);
+        int maxSec = Math.min(level.getMaxSection() - 1, cy + V);
+        int ox = cx - 32, oz = cz - 32;
+        double max2 = (p.maxDistance + 12.0) * (p.maxDistance + 12.0);
+        Arrays.fill(lodRealMask, 0);
+        for (int dz = 0; dz < 64; dz++) {
+            int z = oz + dz;
+            if (Math.abs(z - cz) > R) continue;
+            for (int dx = 0; dx < 64; dx++) {
+                int x = ox + dx;
+                if (Math.abs(x - cx) > R) continue;
+                if (level.getChunkSource().getChunkNow(x, z) == null) continue;
+                boolean ok = true;
+                for (int sy = minSec; sy <= maxSec; sy++) {
+                    long k = key(x, sy, z);
+                    if (knownGpu.contains(k)) {
+                        double sdx = x * 16 + 8 - p.camX, sdy = sy * 16 + 8 - p.camY, sdz = z * 16 + 8 - p.camZ;
+                        if (sdx * sdx + sdy * sdy + sdz * sdz > max2) { ok = false; break; }
+                    } else if (!emptySections.contains(k)) {
+                        ok = false; break;
+                    }
+                }
+                if (ok) {
+                    int idx = dz * 64 + dx;
+                    lodRealMask[idx >> 5] |= 1 << (idx & 31);
+                }
+            }
+        }
+        renderer.setLodRealMask(ox, oz, minSec * 16, (maxSec + 1) * 16, lodRealMask);
     }
 
     /** Autotest: terrain LOD statistics / whether the worker queue is drained. */

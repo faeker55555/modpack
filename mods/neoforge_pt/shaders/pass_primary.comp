@@ -121,7 +121,7 @@ void main() {
     bool hit = traceClosestM(vec3(0.0), d, 0.0004, 9000.0, lodIn > 0.0 ? 0x03u : 0xFFu, h);
     if (lodIn > 0.0 && (!hit || h.t > lodIn * 0.85)) {
         Hit far;
-        if (traceClosestM(vec3(0.0), d, lodIn * 0.85, hit ? h.t : 9000.0, 0x04u, far)) { h = far; hit = true; }
+        if (traceClosestM(vec3(0.0), d, lodIn * 0.85, hit ? max(0.0004, h.t - 0.004) : 9000.0, 0x04u, far)) { h = far; hit = true; }
     }
     if (!hit) {
         pix[idx].k = uvec4(0u);
