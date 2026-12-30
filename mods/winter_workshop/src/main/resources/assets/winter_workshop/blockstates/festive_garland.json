@@ -1,0 +1,28 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "winter_workshop:block/garland_switch",
+      "y": 0
+    },
+    "facing=east": {
+      "model": "winter_workshop:block/garland_switch",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "winter_workshop:block/garland_switch",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "winter_workshop:block/garland_switch",
+      "y": 270
+    },
+    "facing=up": {
+      "model": "winter_workshop:block/garland_switch",
+      "x": 270
+    },
+    "facing=down": {
+      "model": "winter_workshop:block/garland_switch",
+      "x": 90
+    }
+  }
+}

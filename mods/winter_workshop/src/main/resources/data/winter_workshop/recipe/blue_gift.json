@@ -1,0 +1,21 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [
+    {
+      "item": "create:cardboard"
+    },
+    {
+      "item": "winter_workshop:wrapping_paper"
+    },
+    {
+      "item": "winter_workshop:ribbon"
+    },
+    {
+      "item": "minecraft:blue_dye"
+    }
+  ],
+  "result": {
+    "id": "winter_workshop:blue_gift",
+    "count": 1
+  }
+}

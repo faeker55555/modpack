@@ -1,0 +1,28 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "winter_workshop:block/candy_cane_wall",
+      "y": 0
+    },
+    "facing=east": {
+      "model": "winter_workshop:block/candy_cane_wall",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "winter_workshop:block/candy_cane_wall",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "winter_workshop:block/candy_cane_wall",
+      "y": 270
+    },
+    "facing=down": {
+      "model": "winter_workshop:block/candy_cane_hanging",
+      "y": 0
+    },
+    "facing=up": {
+      "model": "winter_workshop:block/candy_cane",
+      "y": 0
+    }
+  }
+}

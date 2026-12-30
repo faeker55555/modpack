@@ -1,0 +1,18 @@
+{
+  "block.winter_workshop.candy_puller": "Механическая тянучка",
+  "block.winter_workshop.candy_cane": "Леденец-трость",
+  "item.winter_workshop.candy_mold": "Медная форма для карамели",
+  "item.winter_workshop.filled_candy_mold": "Форма с карамелью",
+  "item.winter_workshop.caramel": "Мягкая карамель",
+  "item.winter_workshop.striped_blank": "Ягодная заготовка для трости",
+  "fluid.winter_workshop.caramel_syrup": "Карамельный сироп",
+  "winter_workshop.ponder.candy_puller.header": "Как вытянуть полосатую трость",
+  "winter_workshop.ponder.candy_puller.text_1": "Под прессом извлеките карамель из формы с сиропом. Добавьте сладкие ягоды с помощью автономного активатора.",
+  "winter_workshop.ponder.candy_puller.text_2": "Вложите одну заготовку вручную или подайте её через шлюз.",
+  "winter_workshop.ponder.candy_puller.text_3": "Поверните вал на четыре оборота в любую сторону. Хватит обычной рукоятки.",
+  "winter_workshop.ponder.candy_puller.text_4": "Крюки замирают при остановке вала. Продолжайте вращение, чтобы согнуть трость.",
+  "winter_workshop.ponder.candy_puller.text_5": "Заберите трость пустой рукой или выведите её через второй шлюз.",
+  "winter_workshop.ponder.candy_puller.text_6": "Леденец можно съесть или подвесить под листвой.",
+  "jei.winter_workshop.turns": "4 оборота вала",
+  "hint.winter_workshop.plain_blank": "Нужна заготовка без имени и дополнительных данных"
+}

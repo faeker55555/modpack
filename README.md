@@ -44,7 +44,8 @@ modpack/
 │   └── overrides/        # Default config files synced to instances
 ├── mods/
 │   ├── bootstrapper/     # Auto-downloader FML locator + CLI + @Mod("faekpack") companion
-│   └── neoforge_pt/      # TexelRT hardware path-tracer mod (Java + GLSL + Rust)
+│   ├── neoforge_pt/      # TexelRT hardware path-tracer mod (Java + GLSL + Rust)
+│   └── winter_workshop/  # Create: Winter Workshop confectionery & festive addon (by fazarinda)
 └── scripts/
     ├── add_modrinth_mod.py  # Fetch Modrinth NeoForge 1.21.1 metadata + SHA-512 into manifest
     ├── verify_manifest.py   # Schema & URL integrity checker

@@ -1,0 +1,8 @@
+{
+  "variants": {
+    "": {
+      "model": "winter_workshop:block/lantern_theatre",
+      "y": 0
+    }
+  }
+}

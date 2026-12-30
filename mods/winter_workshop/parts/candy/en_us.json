@@ -1,0 +1,18 @@
+{
+  "block.winter_workshop.candy_puller": "Mechanical Candy Puller",
+  "block.winter_workshop.candy_cane": "Candy Cane",
+  "item.winter_workshop.candy_mold": "Copper Candy Mold",
+  "item.winter_workshop.filled_candy_mold": "Filled Candy Mold",
+  "item.winter_workshop.caramel": "Soft Caramel",
+  "item.winter_workshop.striped_blank": "Berry Caramel Blank",
+  "fluid.winter_workshop.caramel_syrup": "Caramel Syrup",
+  "winter_workshop.ponder.candy_puller.header": "Pulling striped candy canes",
+  "winter_workshop.ponder.candy_puller.text_1": "Press a mold full of caramel syrup, then apply sweet berries to the caramel with a Deployer.",
+  "winter_workshop.ponder.candy_puller.text_2": "Insert one blank by hand or feed it through a Funnel.",
+  "winter_workshop.ponder.candy_puller.text_3": "Turn the shaft four revolutions in either direction. A Hand Crank is enough.",
+  "winter_workshop.ponder.candy_puller.text_4": "The hooks stop as soon as the shaft stops. Continue turning to shape the cane.",
+  "winter_workshop.ponder.candy_puller.text_5": "Collect the cane with an empty hand or a second Funnel.",
+  "winter_workshop.ponder.candy_puller.text_6": "Eat the cane or hang it under leaves.",
+  "jei.winter_workshop.turns": "4 shaft revolutions",
+  "hint.winter_workshop.plain_blank": "Use a blank without a custom name or added components"
+}

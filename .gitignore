@@ -5,6 +5,7 @@ build_*/
 **/.gradle/
 mods/neoforge_pt/rust/target/
 mods/neoforge_pt/libs/
+mods/winter_workshop/libs/
 mods/neoforge_pt/run/
 mods/neoforge_pt/run_logs/
 mods/neoforge_pt/captures/

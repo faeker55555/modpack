@@ -1,0 +1,16 @@
+{
+  "type": "create:pressing",
+  "ingredients": [
+    {
+      "item": "winter_workshop:filled_candy_mold"
+    }
+  ],
+  "results": [
+    {
+      "id": "winter_workshop:caramel"
+    },
+    {
+      "id": "winter_workshop:candy_mold"
+    }
+  ]
+}

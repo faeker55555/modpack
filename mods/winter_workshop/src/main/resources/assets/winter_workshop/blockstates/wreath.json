@@ -1,0 +1,26 @@
+{
+  "variants": {
+    "facing=north": {
+      "model": "winter_workshop:block/wreath",
+      "y": 0
+    },
+    "facing=east": {
+      "model": "winter_workshop:block/wreath",
+      "y": 90
+    },
+    "facing=south": {
+      "model": "winter_workshop:block/wreath",
+      "y": 180
+    },
+    "facing=west": {
+      "model": "winter_workshop:block/wreath",
+      "y": 270
+    },
+    "facing=down": {
+      "model": "winter_workshop:block/wreath_down"
+    },
+    "facing=up": {
+      "model": "winter_workshop:block/wreath_up"
+    }
+  }
+}

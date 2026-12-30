@@ -1,0 +1,12 @@
+{
+  "variants": {
+    "axis=x": {
+      "model": "winter_workshop:block/candy_puller",
+      "y": 0
+    },
+    "axis=z": {
+      "model": "winter_workshop:block/candy_puller",
+      "y": 90
+    }
+  }
+}

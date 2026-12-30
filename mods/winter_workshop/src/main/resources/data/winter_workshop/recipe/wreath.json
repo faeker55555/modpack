@@ -1,0 +1,24 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [
+    {
+      "item": "winter_workshop:spruce_sprig"
+    },
+    {
+      "item": "winter_workshop:spruce_sprig"
+    },
+    {
+      "item": "winter_workshop:spruce_sprig"
+    },
+    {
+      "item": "winter_workshop:spruce_sprig"
+    },
+    {
+      "item": "winter_workshop:ribbon"
+    }
+  ],
+  "result": {
+    "id": "winter_workshop:wreath",
+    "count": 1
+  }
+}

@@ -1,0 +1,22 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.150'
+}
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+neoForge {
+    version = '21.1.268'
+    runs {
+        client { client(); gameDirectory=file("flight"); programArguments.addAll("--width","1280","--height","800","--username","Pilot"); jvmArgument "-Xmx2300M" }
+        gameTestServer {
+            type = 'gameTestServer'
+            systemProperty 'neoforge.enabledGameTestNamespaces', 'winter_test'
+        }
+    }
+    mods { winter_test {sourceSet sourceSets.main} }
+}
+dependencies {
+    implementation files('../libs/create-1.21.1-6.0.10.jar')
+    compileOnly fileTree('../build/createApi') {include '**/*.jar'}
+    runtimeOnly files('../build/libs/winter-workshop-1.0.0.jar')
+    if(project.hasProperty('air')) runtimeOnly fileTree('../libs') {exclude 'create-1.21.1-6.0.10.jar'}
+}

@@ -1,0 +1,18 @@
+{
+  "type": "create:filling",
+  "ingredients": [
+    {
+      "item": "winter_workshop:candy_mold"
+    },
+    {
+      "type": "neoforge:single",
+      "amount": 125,
+      "fluid": "winter_workshop:caramel_syrup"
+    }
+  ],
+  "results": [
+    {
+      "id": "winter_workshop:filled_candy_mold"
+    }
+  ]
+}

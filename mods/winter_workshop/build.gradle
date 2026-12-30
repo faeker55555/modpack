@@ -1,0 +1,76 @@
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.150'
+}
+group = 'dev.winter'
+version = '1.0.0'
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+neoForge {
+    version = '21.1.268'
+    runs {
+        client {
+            client()
+            gameDirectory = file('build/studio')
+            programArguments.addAll('--width','1280','--height','800','--username','Frost')
+            jvmArgument '-Xmx3G'
+        }
+        server { server(); programArgument '--nogui'; gameDirectory = file('build/server') }
+        gameTestServer { type = 'gameTestServer'; gameDirectory = file('build/tests') }
+    }
+    mods { winter_workshop { sourceSet sourceSets.main } }
+}
+def createJar = file('libs/create-1.21.1-6.0.10.jar')
+def createApi = tasks.register('createApi', Sync) {
+    from zipTree(createJar)
+    include 'META-INF/jarjar/*.jar'
+    into layout.buildDirectory.dir('createApi')
+}
+dependencies {
+    implementation files(createJar)
+    compileOnly files('libs/jei-1.21.1-neoforge-19.76.1.484.jar')
+    compileOnly fileTree(layout.buildDirectory.dir('createApi')) { include '**/*.jar' }
+    if (project.hasProperty('air')) runtimeOnly fileTree('libs') { exclude createJar.name }
+}
+tasks.compileJava.dependsOn createApi
+if (project.hasProperty('studio')) sourceSets.main.java.srcDir 'studio'
+
+def combined = layout.buildDirectory.dir('combined')
+tasks.register('combineResources') {
+    inputs.dir('parts')
+    outputs.dir(combined)
+    doLast {
+        def dest = combined.get().asFile
+        def data = [:]
+        fileTree('parts').matching { include '**/*.json' }.files.sort().each { f ->
+            String rel = file('parts').toPath().relativize(f.toPath()).toString().replace('\\','/').split('/',2)[1]
+            def obj = new groovy.json.JsonSlurper().parse(f)
+            if (rel.startsWith('tags/')) {
+                def fields = rel.split('/',3)
+                def path = "data/${fields[1]}/tags/${fields[2]}"
+                if (!data[path]) data[path] = [replace:false,values:[]]
+                data[path].values.addAll(obj.values)
+            } else {
+                def path = "assets/winter_workshop/lang/$rel"
+                if (!data[path]) data[path] = [:]
+                data[path].putAll(obj)
+            }
+        }
+        data.each { path,obj ->
+            def f = new File(dest,path)
+            f.parentFile.mkdirs()
+            f.text = groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(obj))
+        }
+    }
+}
+sourceSets.main.resources.srcDir(combined)
+processResources.dependsOn combineResources
+if (project.hasProperty('resume')) neoForge.runs.client.systemProperty 'winter.resume', project.property('resume')
+if (project.hasProperty('pair')) {
+    def player = project.property('pair')
+    neoForge.runs.client {
+        gameDirectory = file("build/pair/${player}")
+        systemProperty 'winter.pair', player
+        programArguments.set(['--width','800','--height','560','--username',player])
+        jvmArguments.set(['-Xmx1650M'])
+    }
+}

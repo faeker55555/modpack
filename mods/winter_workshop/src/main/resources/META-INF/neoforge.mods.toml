@@ -1,0 +1,24 @@
+modLoader="javafml"
+loaderVersion="[4,)"
+license="All Rights Reserved"
+[[mods]]
+modId="winter_workshop"
+version="1.0.0"
+displayName="Create: Winter Workshop"
+description="A winter confectionery and gift workshop for Create."
+[[dependencies.winter_workshop]]
+modId="neoforge"
+type="required"
+versionRange="[21.1.268,)"
+side="BOTH"
+[[dependencies.winter_workshop]]
+modId="minecraft"
+type="required"
+versionRange="[1.21.1]"
+side="BOTH"
+[[dependencies.winter_workshop]]
+modId="create"
+type="required"
+versionRange="[6.0.10,6.1)"
+ordering="AFTER"
+side="BOTH"

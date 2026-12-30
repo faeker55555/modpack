@@ -1,0 +1,17 @@
+{
+  "type": "create:deploying",
+  "ingredients": [
+    {
+      "item": "winter_workshop:wrapping_paper"
+    },
+    {
+      "item": "minecraft:gold_nugget"
+    }
+  ],
+  "results": [
+    {
+      "id": "winter_workshop:paper_star",
+      "count": 4
+    }
+  ]
+}

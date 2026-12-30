@@ -1,0 +1,18 @@
+{
+  "type": "minecraft:crafting_shapeless",
+  "ingredients": [
+    {
+      "item": "minecraft:red_stained_glass"
+    },
+    {
+      "item": "create:brass_nugget"
+    },
+    {
+      "item": "minecraft:string"
+    }
+  ],
+  "result": {
+    "id": "winter_workshop:glass_bauble",
+    "count": 3
+  }
+}

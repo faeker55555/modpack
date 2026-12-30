@@ -1,0 +1,10 @@
+{
+  "variants": {
+    "sealed=false": {
+      "model": "winter_workshop:block/green_gift_open"
+    },
+    "sealed=true": {
+      "model": "winter_workshop:block/green_gift"
+    }
+  }
+}
