@@ -1174,6 +1174,7 @@ private void queueNeighbours(long k) {
 
     private long worstNs = 0L;
     private String worst = "";
+    private boolean iceMirror = true;           // s-0641: meshing mode of the built sections
     private boolean pbrAuto = false;            // auto materials were part of the last PBR upload
 
     /** Resource pack materials plus derived ones for uncovered sprites (s-0534). */
@@ -1199,6 +1200,12 @@ private void queueNeighbours(long k) {
         if (bits != renderer.cacheBits()) {
             renderer.setCacheBits(bits);
             dev.texelrt.TexelRtMod.LOG.info("TexelRT: light cache resized to {} MB", RtConfig.cacheBytesFor(bits) >> 20);
+        }
+        if (RtConfig.ICE_MIRROR.get() != iceMirror) {          // s-0641: ice changes geometry class: rebuild
+            iceMirror = RtConfig.ICE_MIRROR.get();
+            built.clear();
+            todo.clear();
+            tick = 0;
         }
         if (!atlasDirty && atlasW > 0 && RtConfig.PBR_ENABLED.get() != pbrActive) uploadPbr(mc);
         else if (!atlasDirty && atlasW > 0 && pbrActive && RtConfig.AUTO_MATERIALS.get() != pbrAuto) {

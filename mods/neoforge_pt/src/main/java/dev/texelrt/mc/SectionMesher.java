@@ -75,6 +75,7 @@ public final class SectionMesher {
         Minecraft mc = Minecraft.getInstance();
         BlockRenderDispatcher brd = mc.getBlockRenderer();
         buf.clear();
+        iceMirror = RtConfig.ICE_MIRROR.get();
         TextureAtlasSprite ws = mc.getTextureAtlas(TextureAtlas.LOCATION_BLOCKS).apply(ResourceLocation.withDefaultNamespace("block/water_still"));
         wu0 = ws.getU0();
         wv0 = ws.getV0();
@@ -109,8 +110,10 @@ public final class SectionMesher {
                     int info = st.getLightEmission(level, pos) & 15;
                     // s-0538: vanilla draws all of these layers with back-face culling and its models are made for it: a plant is two crossed planes with a front and a back
                     // quad on EXACTLY the same spot and mirrored textures. Without the flag a ray hits either one by chance and a texel turns into pixel noise.
-                    if (rt != RenderType.solid()) info |= GeometryService.INFO_CUTOUT | GeometryService.INFO_ONESIDED;
-                    if (rt == RenderType.translucent()) {
+                    // s-0641: mirror ice is meshed as opaque geometry: specular path, no any-hit, no refraction walk
+                    boolean solidIce = iceMirror && st.is(BlockTags.ICE);
+                    if (rt != RenderType.solid() && !solidIce) info |= GeometryService.INFO_CUTOUT | GeometryService.INFO_ONESIDED;
+                    if (rt == RenderType.translucent() && !solidIce) {
                         info |= GeometryService.INFO_GLASS;
                         if (st.is(BlockTags.ICE)) info |= GeometryService.INFO_ICE;
                     } else if (isGlass(st)) {
@@ -199,6 +202,8 @@ public final class SectionMesher {
      * Water surface (top + exposed sides). Stored in the cutout class with INFO_WATER: regular rays ignore it, only the
      * dedicated water ray in the resolve pass sees it. Tint = biome water colour.
      */
+    private boolean iceMirror;          // s-0641: read once per section
+
     private int emitWater(BlockAndTintGetter level, int x, int y, int z, FluidState fs) {
         boolean lava = fluidTag.equals(FluidTags.LAVA);
         int tint = lava ? 0xFFFFFFFF : (0xFF000000 | BiomeColors.getAverageWaterColor(level, pos));
@@ -218,7 +223,7 @@ public final class SectionMesher {
             rel.set(pos.getX() + dx, pos.getY(), pos.getZ() + dz);
             if (isWater(level, rel)) continue;
             BlockState nb = level.getBlockState(rel);
-            if (nb.isSolidRender(level, rel)) continue;
+            if (nb.isSolidRender(level, rel) || iceMirror && nb.is(BlockTags.ICE)) continue;
             // s-0565: a water side against glass or ice sits a hair inside the water, so the ray meets the two surfaces in a fixed order
             float inset = isGlass(nb) || nb.is(BlockTags.ICE) ? 0.002f : 0.0f;
             float ha, hb;      // heights at the two edge corners, a -> b

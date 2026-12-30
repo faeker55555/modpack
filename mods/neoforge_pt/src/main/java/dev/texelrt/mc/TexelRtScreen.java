@@ -107,6 +107,7 @@ public final class TexelRtScreen extends Screen {
                 add(dbl(RtConfig.WATER_REFLECTION, 0.0, 1.0, 0.05, v -> String.format("Water mirror: %.2f", v)), "1 = physical");
                 add(dbl(RtConfig.WATER_DENSITY, 0.1, 4.0, 0.1, v -> String.format("Water murk: %.1f", v)), "How fast light dies under water");
                 toggle(RtConfig.GLASS_ENABLED, "Traced glass", "Coloured filters and reflections on glass and ice");
+                toggle(RtConfig.ICE_MIRROR, "Mirror ice", "Solid, specular-mapped ice (faster). Off: see-through refracting ice");
                 toggle(RtConfig.SUN_FILTER, "Coloured sunlight", "Stained glass throws its own pixels onto the floor, deep water swallows the sun");
                 toggle(RtConfig.CAUSTICS, "Caustics", "Soft moving light on everything under water");
                 add(dbl(RtConfig.CAUSTIC_STRENGTH, 0.0, 1.0, 0.05, v -> String.format("Caustics: %.0f%%", v * 100)), "How strongly the light under water is bundled");

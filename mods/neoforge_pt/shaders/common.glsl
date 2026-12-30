@@ -313,10 +313,10 @@ vec4 cloudLayer(vec3 d) {      // rgb radiance, a coverage. Exact cell walk (2D 
     }
     return vec4(0.0);
 }
-vec3 skyView(vec3 d) {
+vec3 skyViewSun(vec3 d, bool sunDisc) {
     vec3 col = skyOn() ? skyLut(d) : skyRadiance(d);
     if (!skyOn()) {
-        if (lightDir.w > 0.5 && dot(d, lightDir.xyz) > 0.9996) col += lightCol.rgb * 12.0;
+        if (sunDisc && lightDir.w > 0.5 && dot(d, lightDir.xyz) > 0.9996) col += lightCol.rgb * 12.0;
         return col;
     }
     vec3 sun = lightDir.w > 0.0 ? lightDir.xyz : -lightDir.xyz;
@@ -324,7 +324,7 @@ vec3 skyView(vec3 d) {
     float cs = dot(d, sun);
     vec3 q = vec3(dot(d, ux), cs, dot(d, uz));
     const float HS = 0.075;                                                    // half size of the sun square (tangent units)
-    if (cs > 0.9 && d.y > -0.02) {
+    if (sunDisc && cs > 0.9 && d.y > -0.02) {
         vec2 s = q.xz / cs;
         float m = max(abs(s.x), abs(s.y));
         if (m < HS) col += mix(vec3(1.0, 0.55, 0.25), vec3(1.0, 0.95, 0.85), clamp(sun.y * 4.0, 0.0, 1.0)) * (m < HS * 0.75 ? 26.0 : 17.0);
@@ -362,6 +362,7 @@ vec3 skyView(vec3 d) {
     }
     return col;
 }
+vec3 skyView(vec3 d) { return skyViewSun(d, true); }
 
 // ------------------------------------------------------------------ triangle fetch / hit
 struct Hit {
@@ -1758,4 +1759,46 @@ void storePix(uint i, Pix g) {
     q.sn = o.x | (o.y << 12) | (uint(clamp(g.sn.w, 0.0, 1.0) * 255.0 + 0.5) << 24);
     q.sp = packUnorm4x8(vec4(clamp(g.sp.rgb, 0.0, 1.0), sqrt(clamp(g.sp.w, 0.0, 1.0))));
     pix[i] = q;
+}
+
+// ------------------------------------------------------------------ the one reflection model (s-0641, group request)
+// Metal, polished blocks, rain puddles, glass, ice, water and the distant LOD water / ice all mirror through these two functions.
+// What differs per material is only its Fresnel term (F0 for opaque, index of refraction for dielectrics) and the user's strength sliders.
+const float MIRROR_MAX = 24.0;
+
+// Mirror direction of view vector V (towards the eye) on shading normal N: one roughness cone, never below the geometric normal Ng.
+vec3 mirrorDir(vec3 V, vec3 N, vec3 Ng, float rough, inout uint rng) {
+    vec3 R = reflect(-V, N);
+    if (rough > 0.004) R = normalize(mix(R, cosSample(R, rng), min(rough * 1.6, 0.85)));
+    float below = dot(R, Ng) - 0.02;
+    if (below < 0.0) R = normalize(R - Ng * below);
+    return R;
+}
+
+// What any mirror sees along R. sunDisc: false for surfaces that add an analytic sun highlight (GGX), so the sun is not counted twice.
+vec3 mirrorRadiance(vec3 o, vec3 R, float range, bool sunDisc) {
+    Hit h;
+    bool solid = traceMirror(o, R, range, h);
+    vec3 L;
+    if (solid) L = radianceAt(h, R, o);
+    else if (R.y < 0.0) L = skyViewSun(normalize(vec3(R.x, 0.03, R.z)), sunDisc) * 0.3;   // escaped downwards: dim horizon, not the planet
+    else L = skyViewSun(R, sunDisc);
+    Hit t;      // water, ice or stained glass in front of that (regular rays cannot see them)
+    if ((u1.z & 40u) != 0u && traceTransl(o, R, solid ? h.t : range, true, t) && (t.info & INFO_CLEAR) == 0u) {
+        if ((t.info & INFO_WATER) != 0u) {
+            float c = clamp(abs(dot(t.n, R)), 0.0, 1.0);
+            float F = 0.02 + 0.98 * pow(1.0 - c, 5.0);
+            vec3 up = reflect(R, t.n);
+            L = L * (vec3(0.75, 0.86, 0.90) * (1.0 - F)) + skyViewSun(normalize(vec3(up.x, max(up.y, 0.03), up.z)), sunDisc) * F;
+        } else {
+            vec4 tx = atlasTex(t.uv, t.anim, 0.0);
+            vec3 tt = vec3(float((t.tint >> 16) & 255u), float((t.tint >> 8) & 255u), float(t.tint & 255u)) * (1.0 / 255.0);
+            vec3 alb = pow(clamp(tx.rgb * tt, 0.0, 1.0), vec3(2.2));
+            vec3 up = skyRadiance(vec3(0.0, 1.0, 0.0));
+            float sunSide = max(dot(t.n, lightDir.xyz), 0.0);
+            vec3 body = mix(vec3(1.0), alb, 0.55) * (up * 0.55 + lightCol.rgb * (0.25 * sunSide + 0.05)) * (0.6 + 0.4 * t.n.y);
+            L = mix(L, body, solid ? clamp(tx.a, 0.0, 1.0) : 1.0);
+        }
+    }
+    return min(L, vec3(MIRROR_MAX));
 }

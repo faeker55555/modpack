@@ -50,6 +50,7 @@ public final class RtConfig {
     public static final ModConfigSpec.DoubleValue WATER_DENSITY;
     public static final ModConfigSpec.DoubleValue WATER_REFLECTION;
     public static final ModConfigSpec.BooleanValue GLASS_ENABLED;
+    public static final ModConfigSpec.BooleanValue ICE_MIRROR;
     public static final ModConfigSpec.BooleanValue PBR_SSS;
     public static final ModConfigSpec.BooleanValue ENTITIES_ENABLED;
     public static final ModConfigSpec.IntValue ENTITY_RANGE;
@@ -187,6 +188,9 @@ public final class RtConfig {
         GLASS_ENABLED = b.comment("Translucent glass / ice / slime: alpha blended coloured layers (up to 2) with Fresnel reflections and sun glints.",
                 "Off = they behave like alpha tested cutouts. Sections without translucent blocks or water pay (almost) nothing.")
             .define("enabled", true);
+        ICE_MIRROR = b.comment("Ice is a solid block that reflects through its specular map like other shiny blocks (cheaper).",
+                "Off = see-through, refracting ice.")
+            .define("iceMirror", true);
         b.pop();
         b.push("lighting");
         MIS_ENABLED = b.comment("Multiple importance sampling: next-event estimation towards emissive blocks (lava, torches, glowstone ...) and the sun",

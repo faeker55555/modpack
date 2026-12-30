@@ -72,6 +72,14 @@ public final class PbrTextures {
             sc += auto.painted;
             for (String id : auto.emissive) emis.add(ResourceLocation.parse(id));
         }
+        // s-0641: snow marker and ice F0 must survive pack maps
+        java.util.List<dev.texelrt.scene.AutoPbr.Sprite> fix = new java.util.ArrayList<>();
+        for (Map.Entry<ResourceLocation, TextureAtlasSprite> e : atlas.getTextures().entrySet()) {
+            TextureAtlasSprite sp = e.getValue();
+            fix.add(new dev.texelrt.scene.AutoPbr.Sprite(e.getKey().toString(), sp.getX(), sp.getY(), sp.contents().width(), sp.contents().height()));
+        }
+        int fixed = "false".equals(System.getProperty("texelrt.matFix")) ? 0 : dev.texelrt.scene.MaterialFixups.apply(sb, w, h, fix);   // A/B: -Dtexelrt.matFix=false
+        dev.texelrt.TexelRtMod.LOG.info("TexelRT: snow / ice specular fixups on {} sprites ({} pack spec maps)", fixed, doneS.size());
         emissiveSprites = Set.copyOf(emis);
         if (nc + sc == 0) {
             MemoryUtil.memFree(nb);

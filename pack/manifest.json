@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "packId": "faekpack",
   "packName": "FaekPack (Create + Aeronautics + TexelRT)",
-  "packVersion": "0.1.0",
+  "packVersion": "0.1.1",
   "minecraft": "1.21.1",
   "neoforge": "21.1.268",
   "profiles": {
@@ -16,11 +16,15 @@
       "name": "TexelRT (neoforge_pt)",
       "kind": "mod",
       "targetPath": "mods/texelrt-0.1.0.jar",
-      "url": "https://github.com/faeker55555/modpack/releases/download/v0.1.0/texelrt-0.1.0.jar",
-      "sha256": "c5eae0c735b869ca31b872b4014d62d7a27bd3bdfc9bf80c477849bbd3e8c227",
-      "size": 6954192,
+      "url": "https://github.com/faeker55555/modpack/releases/download/v0.1.1/texelrt-0.1.0.jar",
+      "sha256": "d2ba2829ce14616dbfed7cdbfc3f61c2f2bb9eb648f9d6a821b1881a72b4ba1b",
+      "size": 7063574,
       "side": "client",
-      "profiles": ["minimal", "default", "full"],
+      "profiles": [
+        "minimal",
+        "default",
+        "full"
+      ],
       "overwrite": true,
       "optional": false
     },
@@ -33,7 +37,11 @@
       "sha512": "11cc8fc049d2f67f6548c7abfada6b82a3adb5c7ca410a742de04bbca76e03862c518721b88d806f6e6d768a4d68531fdb903a85859b25d1484d550cc7bafd4b",
       "size": 19123767,
       "side": "both",
-      "profiles": ["minimal", "default", "full"],
+      "profiles": [
+        "minimal",
+        "default",
+        "full"
+      ],
       "overwrite": true,
       "optional": false
     },
@@ -46,7 +54,11 @@
       "sha512": "76d293ce751a01cb9c095a3659b0a41e03e005480bc9d76dfdc73ec7c2eabf7923740c7b077921d42616673c496cd5143569f2085ddcebe174fd91d81e2a04b8",
       "size": 12986135,
       "side": "both",
-      "profiles": ["minimal", "default", "full"],
+      "profiles": [
+        "minimal",
+        "default",
+        "full"
+      ],
       "overwrite": true,
       "optional": false
     },
@@ -59,7 +71,10 @@
       "sha512": "e28026fd6447b997f2c9b81c1d939094cf26c5c8572c6194b65282106f17257729efaecec670d0f2c84c6d7b2160102b08abb4e5822cf0fc01a4f4c74e5640a8",
       "size": 33133981,
       "side": "both",
-      "profiles": ["default", "full"],
+      "profiles": [
+        "default",
+        "full"
+      ],
       "overwrite": true,
       "optional": false
     },
@@ -72,7 +87,10 @@
       "sha512": "ba1534370217b888f4cec4381139029745ff99339fe8b0a787c10d9aa1544d178fa621766a26b01a4ea6503a249e1a3ae20275de5787aa107dff4ac007d9a9e8",
       "size": 7104181,
       "side": "both",
-      "profiles": ["default", "full"],
+      "profiles": [
+        "default",
+        "full"
+      ],
       "overwrite": true,
       "optional": false
     },
@@ -85,7 +103,10 @@
       "sha512": "66c19ab4325f1e1291ec9e1c8b3c8b66c6f8deac45084eba4d2b8a4b9d1e22e4365da68963e489cf66a6fc9a8c8858b2eb09ef0ab8c18bd9ccd5d507dbd10396",
       "size": 347841,
       "side": "both",
-      "profiles": ["default", "full"],
+      "profiles": [
+        "default",
+        "full"
+      ],
       "overwrite": true,
       "optional": false
     },
@@ -98,7 +119,10 @@
       "sha512": "19af89a2075bb10a63884fa853ebf84b02c79dc3242430ecdad056fd764fdcde367a7303276b329df01b0736e2ef264c5d80c7dc92c6aebd244f556a230bb417",
       "size": 121559,
       "side": "both",
-      "profiles": ["default", "full"],
+      "profiles": [
+        "default",
+        "full"
+      ],
       "overwrite": true,
       "optional": false
     },
@@ -111,7 +135,10 @@
       "sha512": "75d46a0f1923b67b0959b4b179fbcd9a3ae2385afd543e3cb874ac93b38919b322e35219cc6e9673a753b6a9ce25787f42a32fc96667775889fde3b01fc5241b",
       "size": 21564793,
       "side": "client",
-      "profiles": ["default", "full"],
+      "profiles": [
+        "default",
+        "full"
+      ],
       "overwrite": true,
       "optional": true
     },
@@ -124,7 +151,9 @@
       "sha512": "c7be9fcfac74a7856048a5bcdecbec3ed04eca3b11dc7bd9f22596f58d465f9845309bb4e9ab42cbb374e20b3fea051c8f45b027c61d0f79287588204d59c3ad",
       "size": 3225983,
       "side": "both",
-      "profiles": ["full"],
+      "profiles": [
+        "full"
+      ],
       "overwrite": true,
       "optional": false
     },
@@ -137,7 +166,9 @@
       "sha512": "286127f99708d1e2723e1dcc9104ebcab258f04db92040fc2394e5b7faf36d731ef3b84e592d94ec0d0f7f899eca84f806b1e012223da4894d4d8af5030ffe0f",
       "size": 584731,
       "side": "both",
-      "profiles": ["full"],
+      "profiles": [
+        "full"
+      ],
       "overwrite": true,
       "optional": false
     },
@@ -150,7 +181,9 @@
       "sha512": "920602f69d1b115956553a351538a0d75b48fc7a2df3a0c8c9c83b7f046d32a46c7b77ad530f9e4119d3b6e4ed405f76133aedbf3135e5ece12435e14a84fef4",
       "size": 2206630,
       "side": "both",
-      "profiles": ["full"],
+      "profiles": [
+        "full"
+      ],
       "overwrite": true,
       "optional": false
     },
@@ -163,7 +196,11 @@
       "sha256": "adb30a98e91f3a10d43de4cc3123c1b970df2fee1612b24cdc947898acec9604",
       "size": 384,
       "side": "client",
-      "profiles": ["minimal", "default", "full"],
+      "profiles": [
+        "minimal",
+        "default",
+        "full"
+      ],
       "overwrite": false,
       "optional": true
     }

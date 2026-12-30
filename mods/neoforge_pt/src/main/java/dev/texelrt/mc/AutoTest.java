@@ -367,6 +367,7 @@ public final class AutoTest {
                 String r = srv.submit(() -> trialRoom(srv.overworld(), srv.getPlayerList().getPlayer(id), nth)).get(240, java.util.concurrent.TimeUnit.SECONDS);
                 LOG.info("AUTOTEST gotrial {} -> {}", nth, r);
             }
+            case "ice" -> RtConfig.ICE_MIRROR.set(arg.trim().equals("mirror"));      // s-0641: ice mirror|clear
             case "lod" -> RtConfig.TERRAIN_LOD.set(arg.trim().equals("on"));
             case "lodrange" -> RtConfig.TERRAIN_LOD_CHUNKS.set(Integer.parseInt(arg.trim()));
             case "dynres" -> { RtConfig.DYNAMIC_RESOLUTION.set(arg.trim().equals("on")); LOG.info("AUTOTEST dynamicResolution={}", RtConfig.DYNAMIC_RESOLUTION.get()); }
