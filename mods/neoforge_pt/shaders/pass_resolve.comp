@@ -811,6 +811,15 @@ void main() {
             } else if ((u2.x & 8u) != 0u) col = applyFogCached(col, d, min(fogDist, 160.0), frng);
             else col = applyFog(col, d, min(fogDist, 160.0), frng);
         }
+        // s-0666 (#10): analytic far haze towards the sky colour of the same direction, complete before the loaded terrain ends
+        if (il.y > 0.0 && (u2.x & 4u) == 0u && (u2.x & 2u) != 0u && (g.k.z & 1u) != 0u) {
+            float hd = length(d.xz) * g.pos.w;
+            float sf = fract(atan(d.z, d.x) * (0.5 / PI)) * 32.0;
+            int s0 = int(sf) & 31, s1 = (s0 + 1) & 31;
+            float E = mix(hz[s0 >> 2][s0 & 3], hz[s1 >> 2][s1 & 3], fract(sf));
+            float x = clamp((hd - 0.50 * E) / (0.46 * E), 0.0, 1.0);
+            if (x > 0.0) col = mix(col, skyRadiance(d), x * x * (3.0 - 2.0 * x));
+        }
     }
 
     if (dbg >= 1u && dbg <= 4u || dbg == 6u || dbg == 7u || dbg == 8u || dbg == 11u) {

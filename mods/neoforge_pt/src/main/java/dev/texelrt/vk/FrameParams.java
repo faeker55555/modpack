@@ -31,6 +31,11 @@ public final class FrameParams {
     public float[] heldPos = {0, 0, 0};
     public float heldRadius = 0f;
     public float[] heldColor = {0, 0, 0};
+    /** s-0666: glowing dropped items as point lamps (xyz + reach, rgb), and the distance where the far haze is complete. */
+    public int itemLights;
+    public final float[] itemPos = new float[32], itemColor = new float[32];
+    public final float[] hazeEnd = new float[32];
+    public boolean haze;
     /** s-0537: 0 dry .. 1 soaked: surfaces that see the sky darken, flat ones collect puddles that mirror the world. */
     public float wetness = 0f;
     /** s-0537: sunlight takes the colour of stained glass and fades with the water above a texel; caustics = moving light pattern under water (needs sunFilter). */

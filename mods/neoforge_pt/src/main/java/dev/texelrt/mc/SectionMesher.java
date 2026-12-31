@@ -112,7 +112,8 @@ public final class SectionMesher {
                     // quad on EXACTLY the same spot and mirrored textures. Without the flag a ray hits either one by chance and a texel turns into pixel noise.
                     // s-0641: mirror ice is meshed as opaque geometry: specular path, no any-hit, no refraction walk
                     boolean solidIce = iceMirror && st.is(BlockTags.ICE);
-                    if (rt != RenderType.solid() && !solidIce) info |= GeometryService.INFO_CUTOUT | GeometryService.INFO_ONESIDED;
+                    if (rt != RenderType.solid() && !solidIce) info |= GeometryService.INFO_CUTOUT
+                            | (st.getBlock() instanceof net.minecraft.world.level.block.LeavesBlock ? 0 : GeometryService.INFO_ONESIDED);   // s-0666 (#11): leaves show their back faces
                     if (rt == RenderType.translucent() && !solidIce) {
                         info |= GeometryService.INFO_GLASS;
                         if (st.is(BlockTags.ICE)) info |= GeometryService.INFO_ICE;

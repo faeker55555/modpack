@@ -368,6 +368,18 @@ public final class TerrainLod {
         }
     }
 
+    /** s-0666 (#10): in 32 compass directions, how far from the camera the LOD data reaches before the first chunk that is not there. */
+    public void coverage(double camX, double camZ, double inner, double maxDist, float[] out) {
+        for (int i = 0; i < out.length; i++) {
+            double a = i * 2.0 * Math.PI / out.length, dx = Math.cos(a), dz = Math.sin(a), d = inner;
+            for (; d < maxDist; d += 32.0) {
+                int cx = (int) Math.floor((camX + dx * d) / 16.0), cz = (int) Math.floor((camZ + dz * d) / 16.0);
+                if (!chunkCache.containsKey(((long) cx << 32) | (cz & 0xFFFFFFFFL))) break;
+            }
+            out[i] = (float) Math.min(d, maxDist);
+        }
+    }
+
     private Cols chunkCols(Path dir, int cx, int cz, int lc) {
         long k = ((long) cx << 32) | (cz & 0xFFFFFFFFL);
         Cols[] a = chunkCache.get(k);

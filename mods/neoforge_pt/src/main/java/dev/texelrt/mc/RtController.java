@@ -927,6 +927,20 @@ private void queueNeighbours(long k) {
         }
     }
 
+    private final float[] hazeNow = new float[32], hazeWant = new float[32];
+    private int hazeTick;
+
+    /** s-0666 (#10): the far haze closes before the terrain ends; eased so streaming chunks do not make it jump. */
+    private void haze(FrameParams p, TerrainLod lod, double inner, double end) {
+        if (lod == null) java.util.Arrays.fill(hazeWant, (float) end);
+        else if (hazeTick++ % 20 == 0) lod.coverage(p.camX, p.camZ, inner, end, hazeWant);
+        for (int i = 0; i < 32; i++) {
+            hazeNow[i] = hazeNow[i] <= 0f ? hazeWant[i] : hazeNow[i] + (hazeWant[i] - hazeNow[i]) * 0.02f;
+            p.hazeEnd[i] = Math.max(96f, hazeNow[i]);
+        }
+        p.haze = true;
+    }
+
     /** Terrain LOD (s-0459): resident tiles follow the camera; the ring (inner radius = end of the real sections) goes to the shaders. */
     private void updateTerrainLod(Minecraft mc, ClientLevel level, FrameParams p) {
         if (terrainLod == null) return;
@@ -940,9 +954,11 @@ private void queueNeighbours(long k) {
             terrainLod.clear();
             renderer.setLodRing(0f, 0f, 0f);
             renderer.setLodRealMask(0, 0, 0, -1, null);
+            haze(p, null, inner, inner + 16.0);
             return;
         }
         terrainLod.update(level, p.camX, p.camZ, inner, maxD);
+        haze(p, terrainLod, inner, maxD);
         renderer.setLodRing((float) inner, (float) terrainLod.base(), (float) maxD);
         updateLodRealMask(level, p);
     }
@@ -1143,6 +1159,8 @@ private void queueNeighbours(long k) {
         p.maxDistance = RtConfig.RADIUS_CHUNKS.get() * 16.0 + 24;
         if (RtConfig.HELD_LIGHT.get()) heldLight.fill(mc, level, p, RtConfig.HELD_STRENGTH.get().floatValue());
         else heldLight.level = 0;
+        p.itemLights = 0;
+        if (RtConfig.HELD_LIGHT.get()) heldLight.fillDropped(mc, level, mc.getTimer().getGameTimeDeltaPartialTick(false), p, RtConfig.HELD_STRENGTH.get().floatValue());
         p.sunFilter = sky && RtConfig.SUN_FILTER.get();
         p.caustics = sky && RtConfig.CAUSTICS.get();
         p.causticStrength = RtConfig.CAUSTIC_STRENGTH.get().floatValue();

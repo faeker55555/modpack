@@ -16,7 +16,12 @@ import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.List;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.item.ItemEntity;
 import java.util.Map;
 
 /**
@@ -64,6 +69,35 @@ final class HeldLight {
         }
         p.heldColor = new float[]{g.r * e, g.g * e, g.b * e};
         p.heldRadius = 5f + g.level * 1.1f;
+    }
+
+    /** Light level a dropped stack emits (0 = none). */
+    static int levelOf(ItemStack st) { return st.isEmpty() ? 0 : level(st.getItem()); }
+
+    /** s-0666 (#12): the eight nearest glowing item entities become lamps with the same strength as the same item held in hand. */
+    void fillDropped(Minecraft mc, ClientLevel level, float partial, FrameParams p, float strength) {
+        p.itemLights = 0;
+        if (mc.player == null || strength <= 0f) return;
+        Vec3 cam = new Vec3(p.camX, p.camY, p.camZ);
+        List<ItemEntity> found = new ArrayList<>();
+        for (Entity e : level.entitiesForRendering())
+            if (e instanceof ItemEntity ie && !ie.isRemoved() && levelOf(ie.getItem()) > 0 && ie.distanceToSqr(cam) < 48.0 * 48.0) found.add(ie);
+        found.sort(Comparator.comparingDouble(e -> e.distanceToSqr(cam)));
+        for (ItemEntity e : found) {
+            if (p.itemLights >= 8) break;
+            Glow g = glow(mc, level, mc.player, e.getItem());
+            if (g.level <= 0) continue;
+            int i = p.itemLights++ * 4;
+            Vec3 at = e.getPosition(partial);
+            float l = g.level / 15f, s = 7.5f * l * l * strength;
+            p.itemPos[i] = (float) (at.x - p.camX);
+            p.itemPos[i + 1] = (float) (at.y + 0.35 - p.camY);
+            p.itemPos[i + 2] = (float) (at.z - p.camZ);
+            p.itemPos[i + 3] = 5f + g.level * 1.1f;
+            p.itemColor[i] = g.r * s;
+            p.itemColor[i + 1] = g.g * s;
+            p.itemColor[i + 2] = g.b * s;
+        }
     }
 
     private Glow glow(Minecraft mc, ClientLevel level, LocalPlayer pl, ItemStack st) {

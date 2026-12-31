@@ -98,6 +98,10 @@ layout(set = 0, binding = 6, std140) uniform Frame {
     uvec4 fx;      // x: 1 sunlight is filtered by glass and water, 2 caustics; y: 1 = stained glass or ice is near (coloured shafts); z: float bits, strength of the caustics; w: float bits, snow glitter strength (0 = off)
     ivec4 lodOrigin;       // xy: origin chunk (camChunkX - 32, camChunkZ - 32); zw: real sections [minY, maxY]
     uvec4 lodMask[32];     // 64x64 chunk bitmask of fully resident real chunks (suppresses LoD inside real geometry)
+    vec4 il;          // s-0666: x dropped-item light count, y 1 = far haze on
+    vec4 ilP[8];      // dropped glowing items: xyz camera-relative position, w reach
+    vec4 ilC[8];      // rgb colour x strength, same scale as hl1
+    vec4 hz[8];       // s-0666: per compass direction (32 sectors, angle atan(z, x)) the distance where the loaded terrain ends
 };
 // s-0368: the atlas texture is the original block atlas in its top part plus every frame of every animated sprite below it.
 // `animId` (the vertex `pad` field, 0 = static) selects the frame at the current time (f1.w); frames come in mcmeta order.
@@ -862,6 +866,15 @@ void surfaceOf(Hit h, out vec3 alb, out float emis) {
     vec3 tint = vec3(float((h.tint >> 16) & 255u), float((h.tint >> 8) & 255u), float(h.tint & 255u)) * (1.0 / 255.0);
     alb = pow(clamp(tex * tint, 0.0, 1.0), vec3(2.2));
     emis = float(h.info & 15u) * (1.0 / 15.0);
+    if ((h.info & INFO_FLAT) != 0u) {
+        // s-0666 (#9): distant terrain has one flat colour per cell; give it pixel-art grain. World anchored; the grain doubles in size with distance.
+        float dist = length(vec3(sec[h.s].rx, sec[h.s].ry, sec[h.s].rz) + h.lp);
+        float g = exp2(clamp(floor(log2(max(dist, 1.0) / 160.0)), -2.0, 3.0));
+        vec3 q = (h.lp - h.n * 0.01) / g;
+        ivec3 cell = ivec3(floor(vec3(sec[h.s].ox, sec[h.s].oy, sec[h.s].oz) / g + q));
+        uint hs = pcg(uint(cell.x) * 73856093u ^ pcg(uint(cell.z) * 19349663u ^ pcg(uint(cell.y) + 11u)));
+        alb *= 0.82 + 0.36 * float(hs >> 8) * (1.0 / 16777216.0);
+    }
     if ((u1.z & 4u) != 0u && (h.info & (INFO_ENTATLAS | INFO_ENTITY | INFO_FLAT)) == 0u) {
         float e = textureLod(atlasS, h.uv, 0.0).a * 255.0;      // labPBR: 0..254 emission, 255 = none
         // INFO_EMAP (s-0375): the sprite has an emission map, so only its texels emit; the block light level is just the fallback
@@ -1389,21 +1402,33 @@ vec3 sunLit(vec3 P, vec3 N, float v, int s0) {        // s0 = section of the tex
 // ------------------------------------------------------------------ light in the player's hand (s-0537)
 // Evaluated directly for every texel that is looked at and never cached: it moves with the camera, a cached value would trail behind. The one shadow ray starts at
 // the TEXEL CENTRE, so shadow edges run along the texel grid and there is no noise. Returns irradiance / PI (cosine included), L = direction towards the light.
-vec3 heldLight(vec3 P, vec3 N, vec3 Ng, out vec3 L) {
+// One point lamp. `skip` = how far short of the lamp the shadow ray stops (a dropped item must not shadow its own light).
+vec3 pointLamp(vec3 lp, float reach, vec3 col, float skip, vec3 P, vec3 N, vec3 Ng, out vec3 L) {
     L = vec3(0.0, 1.0, 0.0);
-    if (hl0.w <= 0.0) return vec3(0.0);
-    vec3 v = hl0.xyz - P;
-    float d2 = dot(v, v), r2 = hl0.w * hl0.w;
+    if (reach <= 0.0) return vec3(0.0);
+    vec3 v = lp - P;
+    float d2 = dot(v, v), r2 = reach * reach;
     if (d2 >= r2) return vec3(0.0);
     float d = sqrt(max(d2, 1e-6));
     L = v / d;
     float c = dot(N, L);
     if (c <= 0.0 || dot(Ng, L) <= 0.0) return vec3(0.0);
     float w = 1.0 - d2 / r2;
-    vec3 e = hl1.rgb * (c * w * w / (d2 + 1.2));             // softened near the lamp: a wall at arm's length must not burn out
+    vec3 e = col * (c * w * w / (d2 + 1.2));             // softened near the lamp: a wall at arm's length must not burn out
     if (max(e.r, max(e.g, e.b)) < 2e-4) return vec3(0.0);
-    if (d > 0.12 && occluded(P + Ng * 0.003, L, d - 0.1)) return vec3(0.0);
+    if (d > skip + 0.02 && occluded(P + Ng * 0.003, L, d - skip)) return vec3(0.0);
     return e;
+}
+
+// hand light plus glowing dropped items (s-0666); L = direction of the hand lamp, or of the last item lamp that reaches the point
+vec3 heldLight(vec3 P, vec3 N, vec3 Ng, out vec3 L) {
+    vec3 sum = pointLamp(hl0.xyz, hl0.w, hl1.rgb, 0.1, P, N, Ng, L);
+    for (int i = 0; i < int(il.x); i++) {
+        vec3 Li;
+        vec3 e = pointLamp(ilP[i].xyz, ilP[i].w, ilC[i].rgb, 0.3, P, N, Ng, Li);
+        if (e.r + e.g + e.b > 0.0) { if (sum.r + sum.g + sum.b <= 0.0) L = Li; sum += e; }
+    }
+    return sum;
 }
 
 // Radiance leaving a secondary-ray hit: texel cache for blocks, direct lighting for entities.

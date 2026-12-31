@@ -57,7 +57,7 @@ public final class RtRenderer implements AutoCloseable {
     private final int[] animTable = new int[MAX_ANIMS * 4];
     private int animCount = 0;
     private float animUvScale = 1f;
-    private static final int UBO_SIZE = 208 + 16 + EV_RING * 32 + 32 + 32 + 16 + MAX_ANIMS * 16 + 48 + 16 + 512;   // + lodOrigin + lodMask[32]
+    private static final int UBO_SIZE = 208 + 16 + EV_RING * 32 + 32 + 32 + 16 + MAX_ANIMS * 16 + 48 + 16 + 512 + 16 + 256 + 128;   // + lodOrigin + lodMask[32]
     /** Volumetric fog cell cache: 2^19 cells of 32 bytes (mirrors FOG_MASK in common.glsl). */
     private static final long FOG_BYTES = (1L << 19) * 32L;
     /**
@@ -1601,6 +1601,10 @@ public final class RtRenderer implements AutoCloseable {
         b.putInt((p.sunFilter ? 1 : 0) | (p.caustics ? 2 : 0)).putInt(p.sunFilter && glassNear ? 1 : 0).putInt(Float.floatToRawIntBits(Math.max(0f, Math.min(1f, p.causticStrength)))).putInt(Float.floatToRawIntBits(Math.max(0f, Math.min(2f, p.snowSparkle))));
         b.putInt(lodRealOx).putInt(lodRealOz).putInt(lodRealMinY).putInt(lodRealMaxY);
         for (int i = 0; i < 128; i++) b.putInt(lodRealMask[i]);
+        b.putFloat(p.itemLights).putFloat(p.haze ? 1f : 0f).putFloat(0f).putFloat(0f);
+        for (int i = 0; i < 32; i++) b.putFloat(p.itemPos[i]);
+        for (int i = 0; i < 32; i++) b.putFloat(p.itemColor[i]);
+        for (int i = 0; i < 32; i++) b.putFloat(p.hazeEnd[i]);
         b.clear();
     }
 

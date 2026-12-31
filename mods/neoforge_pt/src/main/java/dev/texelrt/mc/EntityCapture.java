@@ -84,6 +84,7 @@ public final class EntityCapture {
     private Map<Long, double[]> prevPos = new HashMap<>(), nextPos = new HashMap<>();
     // the object that is being rendered right now
     private int curTag;
+    private final Map<Integer, Integer> glowing = new HashMap<>();   // object tag -> emission level (glowing item entities)
     private SableBridge.Xf curXf;
     private final Map<java.util.UUID, long[]> subBlocks = new HashMap<>();
     private final Map<java.util.UUID, Integer> subStamp = new HashMap<>();
@@ -125,6 +126,7 @@ public final class EntityCapture {
         tris = 0;
         captureCount++;
         selfTag = 0;
+        glowing.clear();
         out.clear();
         caps.clear();
         nextPos.clear();
@@ -170,6 +172,10 @@ public final class EntityCapture {
             float yaw = Mth.lerp(partial, e.yRotO, e.getYRot());
             int tag = 0x10000000 ^ (e.getId() * 0x9E3779B1) ^ (xf != null ? xf.id.hashCode() : 0);
             if (self) selfTag = tag;
+            if (e instanceof net.minecraft.world.entity.item.ItemEntity ie) {       // s-0666 (#12): the dropped item itself glows
+                int lv = HeldLight.levelOf(ie.getItem());
+                if (lv > 0) glowing.put(tag, lv);
+            }
             begin(tag, xf, ax, ay, az);
             try {
                 erd.render(e, 0, 0, 0, yaw, partial, new PoseStack(), src, erd.getPackedLightCoords(e, partial));
@@ -617,7 +623,7 @@ public final class EntityCapture {
                             cap = capCode(d);
                         }
                     }
-                    int info = baseInfo | (cap << 16) | (selfTag != 0 && tag == selfTag ? GeometryService.INFO_SELF : 0);
+                    int info = baseInfo | glowing.getOrDefault(tag, 0) | (cap << 16) | (selfTag != 0 && tag == selfTag ? GeometryService.INFO_SELF : 0);
                     if (kind.quads()) {
                         if (tris + 2 > MAX_TRIS) return;
                         put(q, info, qid); put(q + 1, info, qid); put(q + 2, info, qid);

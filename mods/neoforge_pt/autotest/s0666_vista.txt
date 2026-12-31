@@ -1,0 +1,28 @@
+# s-0666: GitHub #9 (grain on distant terrain) and #10 (far haze hides the end of the loaded world)
+worldn tx_s0666_vista
+waitsec 3
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd gamerule doWeatherCycle false
+cmd weather clear
+rt off
+dynres off
+findview 3000
+tpview 0 8
+waitsec 8
+pregen 26
+cmd save-all flush
+waitsec 8
+findview 100
+tpview 0 8
+rt on
+lod on
+res 1.0
+waitsec 25
+lodstat
+shot v1
+cmd tp @s ~ ~ ~ ~90 ~
+waitsec 5
+shot v2
+quit
