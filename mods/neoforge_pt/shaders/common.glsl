@@ -1814,3 +1814,37 @@ vec3 mirrorRadiance(vec3 o, vec3 R, float range, bool sunDisc) {
     }
     return min(L, vec3(MIRROR_MAX));
 }
+
+// Reflection reuse (modpack issue #1). A smooth pane or water texel seen by the unbent camera ray mirrors exactly one ray: origin, view
+// vector and normal all come from the texel centre. Close up hundreds of pixels share that texel, so one of them (elected per frame)
+// traces it every MSHARE_PERIOD frames and the others read the result. Refreshing every frame put a tracing pixel into most
+// 32-wide GPU warps, which then pay nearly the full ray cost. Slot = (write frame, check, rg, b); the check word binds key,
+// value and frame, so a collision or a torn read just falls back to tracing.
+layout(set = 0, binding = 19, std430) coherent buffer MirrorBuf { uvec4 mshare[]; };
+const uint MSHARE_MASK = (1u << 19) - 1u;
+const uint MSHARE_PERIOD = 4u;     // a texel is re-traced every 4th frame (phases spread by key)
+uint mshareCheck(uint k, uvec2 v, uint frame) { return k ^ pcg(v.x ^ pcg(v.y ^ pcg(frame))); }
+// `share` = this ray is the same for every pixel of the texel. One mirrorRadiance call site on purpose: a second inlined copy of the
+// ray queries at each caller made the resolve pass about 4x slower.
+vec3 mirrorShared(bool share, uint key, vec3 o, vec3 R, float range, bool sunDisc) {
+    share = share && (u2.x & 32768u) != 0u;
+    uint k = pcg(key ^ 0x6D2B79F5u), s = k & MSHARE_MASK, now = u0.x;
+    bool hit = false, due = ((k >> 20) + now) % MSHARE_PERIOD == 0u;
+    vec3 old = vec3(0.0);
+    if (share) {
+        uint at = mshare[s].x, chk = mshare[s].y;
+        uvec2 v = mshare[s].zw;
+        // at == now with the old value still in place: the elected pixel has claimed the slot but not written it yet
+        hit = (now - at <= MSHARE_PERIOD && chk == mshareCheck(k, v, at)) || (at == now && chk == mshareCheck(k, v, now - MSHARE_PERIOD));
+        old = vec3(unpackHalf2x16(v.x), unpackHalf2x16(v.y).x);
+    }
+    bool mine = share && (due || !hit) && atomicExchange(mshare[s].x, now) != now;
+    if (hit && !mine) return old;
+    vec3 L = mirrorRadiance(o, R, range, sunDisc);
+    if (mine) {
+        uvec2 v = uvec2(packHalf2x16(L.rg), packHalf2x16(vec2(L.b, 0.0)));
+        mshare[s].zw = v;
+        mshare[s].y = mshareCheck(k, v, now);
+    }
+    return L;
+}

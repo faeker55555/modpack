@@ -187,7 +187,7 @@ vec3 traceDielectric(vec3 camD, float tSolid, vec3 solidCol, uint solidKey, vec3
                 vec3 R = reflect(-Vt, dot(Ns, Vt) > 0.0 ? Ns : n);
                 if (rough > 0.004) R = mirrorDir(Vt, dot(Ns, Vt) > 0.0 ? Ns : n, n, rough, rng);
                 R = keepSide(R, n, 1.0);
-                L += T * mirrorRadiance(Pk + n * 0.003, R, 256.0, rough < 0.06) * F;
+                L += T * mirrorShared(!bent && rough <= 0.004, key, Pk + n * 0.003, R, 256.0, rough < 0.06) * F;
                 mirrors++;
                 float glintK = smoothstep(0.06, 0.2, rough);      // s-0543: analytic sun lobe only for rough (labPBR) panes
                 vec3 Ld = lightDir.xyz;
@@ -250,7 +250,7 @@ vec3 traceDielectric(vec3 camD, float tSolid, vec3 solidCol, uint solidKey, vec3
             wm = waterMedium(th.tint);
             if (mirrors < 2 && F * max(T.r, max(T.g, T.b)) > 0.004) {
                 vec3 R = keepSide(reflect(-Vt, Nm), n, 1.0);
-                L += T * mirrorRadiance(Pk + n * 0.003, R, 256.0, true) * (F * water1.y);
+                L += T * mirrorShared(!bent, key, Pk + n * 0.003, R, 256.0, true) * (F * water1.y);
                 mirrors++;
             }
             if (!vanilla) T *= 1.0 - F;

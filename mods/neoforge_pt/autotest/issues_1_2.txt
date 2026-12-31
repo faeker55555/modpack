@@ -1,0 +1,36 @@
+# s-0649: repro of modpack issues #1 (water/glass) and #2 (small forest scene)
+worldn tx_issues_s0649
+waitsec 3
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd gamerule doWeatherCycle false
+cmd weather clear
+cmd tp @s 0.5 160 0.5 0 0
+waitsec 5
+cmd fill -24 148 -24 24 148 24 minecraft:sand
+cmd fill -24 149 -24 24 151 24 minecraft:water
+dynres off
+res 1.0
+rt on
+lod off
+waitsec 5
+cmd tp @s 0.5 155 -10.5 0 30
+waitsec 12
+log PHASE water
+waitsec 6
+shot water
+cmd fill -5 152 -5 5 158 5 minecraft:glass hollow
+cmd tp @s 0.5 154 -2.5 20 10
+waitsec 12
+log PHASE glassbox
+waitsec 6
+shot glassbox
+findview 350
+tpview 0 25
+waitsec 14
+log PHASE ground
+waitsec 6
+shot ground
+stat
+quit
