@@ -36,7 +36,7 @@ This is the live coordination board for humans and AI sessions working on `faekp
 | `T-019` | HIGH | `DONE` | `s-0644`, `s-0645` (`gemini`) | TexelRT: fix real-geometry/LoD z-fighting (`lodMask` + primary `tMax`) and upgrade near LoD to multi-layer vertical spans (1/8-block precision, overhangs, interval-subtracted skirts), release `v0.1.2` | `scripts/build_all.sh` passes, `mcrun.sh test rt autotest/terrain_lod.txt` passes (`AUTOTEST done code=0`, seamless real/LoD & overhang trees), `v0.1.2` published & `verify_manifest.py --online` passes |
 | `T-020` | HIGH | `DONE` | `s-0644`, `s-0645` (`gemini`) | In-game FaekPack Issue Catcher in `mods/bootstrapper/companion` (`F6` screenshot, `F12` PBO+ffmpeg MP4 record, Pause `Report Issue...`, `/faekpack issue`, direct GitHub Issues + `issue-media` upload) | `scripts/build_all.sh` (`PackSyncerTest` + companion jar packaging) passes, `faekpack-bootstrapper-0.1.0.jar` published in `v0.1.2` |
 | `T-021` | HIGH | `DONE` | `s-0656` (`claude-sonnet-5-6`) | TexelRT issue #1: with refraction on, share everything behind a water surface per water texel | Water views faster; glass box ~3 ms slower (open) |
-| `T-022` | HIGH | `DONE` | `s-0665` (`claude-sonnet-5-6`) | TexelRT: vanilla-look water surface is lit by path-traced light, sun shadows and held lights (`pass_resolve.comp`) | Half-roofed pool shows a sharp shadow on the water; `./gradlew build` passes; not released |
+| `T-022` | HIGH | `DONE` | `s-0665` (`claude-sonnet-5-6`) | TexelRT: vanilla-look water surface is lit by path-traced light, sun shadows and held lights (`pass_resolve.comp`) | Half-roofed pool shows a sharp shadow on the water; `./gradlew build` passes; released as v0.1.4 |
 
 ---
 
