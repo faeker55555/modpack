@@ -307,13 +307,32 @@ vec3 traceDielectric(vec3 camD, float tSolid, vec3 solidCol, uint solidKey, vec3
                 mirrors++;
             }
             if (!vanilla) T *= 1.0 - F;
-            else {                                          // vanilla look: the biome-tinted water sprite on the surface
+            else {                                          // vanilla look: the biome-tinted water sprite lit by path-traced E + sun + held light
                 vec4 tex = atlasTex(th.uv, th.anim, 0.0);
                 vec3 tintS = vec3(float((th.tint >> 16) & 255u), float((th.tint >> 8) & 255u), float(th.tint & 255u)) * (1.0 / 255.0);
-                float lvl = clamp(lightCol.w * mix(0.30, 1.0, lightDir.w), 0.0, 1.0);
-                vec3 surf = pow(clamp(tex.rgb * tintS, 0.0, 1.0) * (0.25 + 0.75 * lvl), vec3(2.2));
+                vec3 walb = pow(clamp(tex.rgb * tintS, 0.0, 1.0), vec3(2.2));
+                vec4 wrad = vec4(light, 0.0);
+#ifdef TRANSL_PASS
+                if (cellsOn()) wrad = cellLight(th, Pk, rng);
+                else wrad = vec4(skyRadiance(vec3(0.0, 1.0, 0.0)) * 0.5, sunVis(Pk, n, rng));
+#else
+                if (cellsOn()) {
+                    int rc = rcFind(rcKey(th));
+                    if (rc >= 0 && rcell[rc].n > 0.0) wrad = rcell[rc].rad;
+                } else {
+                    wrad = vec4(skyRadiance(vec3(0.0, 1.0, 0.0)) * 0.5, 1.0);
+                }
+#endif
+#ifdef TRANSL_PASS
+                vec3 wSun = sunLit(Pk, n, wrad.w, th.s);
+#else
+                vec3 wSun = lightCol.rgb * (wrad.w * max(dot(n, lightDir.xyz), 0.0));
+#endif
+                vec3 Lwh;
+                vec3 wHeld = heldLight(Pk, n, n, Lwh);
+                vec3 surfCol = walb * (wrad.rgb + wSun + wHeld);
                 float a = clamp(tex.a, 0.0, 1.0);
-                L += T * surf * a;
+                L += T * surfCol * a;
                 T *= 1.0 - a;
             }
 #ifdef TRANSL_PASS
@@ -323,9 +342,15 @@ vec3 traceDielectric(vec3 camD, float tSolid, vec3 solidCol, uint solidKey, vec3
         if (!entering && !bend && vanilla && th.n.y < -0.5) {       // s-0576: seen from below the surface keeps its sprite, faintly, like vanilla
             vec4 tex = atlasTex(th.uv, th.anim, 0.0);
             vec3 tintS = vec3(float((th.tint >> 16) & 255u), float((th.tint >> 8) & 255u), float(th.tint & 255u)) * (1.0 / 255.0);
-            float lvl = clamp(lightCol.w * mix(0.30, 1.0, lightDir.w), 0.0, 1.0);
+            vec3 walb = pow(clamp(tex.rgb * tintS, 0.0, 1.0), vec3(2.2));
+            vec3 wE = light;
+            if (cellsOn()) {
+                int rc = rcFind(rcKey(th));
+                if (rc >= 0 && rcell[rc].n > 0.0) wE = rcell[rc].rad.rgb;
+            }
+            vec3 Lwh;
             float a = 0.45 * clamp(tex.a, 0.0, 1.0);
-            L += T * pow(clamp(tex.rgb * tintS, 0.0, 1.0) * (0.25 + 0.75 * lvl), vec3(2.2)) * a;
+            L += T * walb * (wE + heldLight(Pk, n, n, Lwh)) * a;
             T *= 1.0 - a;
         }
         vec3 Rt = bend ? refract(d, Nm, n1 / n2) : d;
