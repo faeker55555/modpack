@@ -60,8 +60,8 @@ public final class RtRenderer implements AutoCloseable {
     private static final int UBO_SIZE = 208 + 16 + EV_RING * 32 + 32 + 32 + 16 + MAX_ANIMS * 16 + 48 + 16 + 512;   // + lodOrigin + lodMask[32]
     /** Volumetric fog cell cache: 2^19 cells of 32 bytes (mirrors FOG_MASK in common.glsl). */
     private static final long FOG_BYTES = (1L << 19) * 32L;
-    /** Per-texel reflection reuse of the glass / water pass (binding 19): 2^19 slots of 16 B. Off with -Dtexelrt.mirrorReuse=false. */
-    private static final long MIRROR_BYTES = (1L << 19) * 16L;
+    /** Per-texel reflection reuse of the glass / water pass (binding 19): 2^20 slots of 16 B. Off with -Dtexelrt.mirrorReuse=false. */
+    private static final long MIRROR_BYTES = (1L << 20) * 16L;
     private static final boolean MIRROR_REUSE = !"false".equals(System.getProperty("texelrt.mirrorReuse"));
     /** Emissive triangle light list: header (16 bytes) + MAX_LIGHTS * 5 vec4. */
     public static final int MAX_LIGHTS = 8192;

@@ -111,6 +111,9 @@ vec3 traceDielectric(vec3 camD, float tSolid, vec3 solidCol, uint solidKey, vec3
     float satPane = 0.0;
     bool done = false;
     bool mirrored = false;                    // total internal reflection happened: the ray may meet the viewer
+    // modpack issue #1: with refraction on, everything behind a water surface (bed, volume, mirror) is computed per water TEXEL
+    bool wTexel = false, wStore = false;      // ray continues from the texel centre / this pixel writes the texel's result
+    uint wKey = 0u, wSlot = 0u;
 
     for (int i = 0; i < 12; i++) {
         Hit sh;
@@ -118,6 +121,7 @@ vec3 traceDielectric(vec3 camD, float tSolid, vec3 solidCol, uint solidKey, vec3
         float ts;
         if (!bent) { ts = tSolid - dist; hs = tSolid < 4095.0; }
         else { hs = mirrored ? traceMirror(o, d, 192.0, sh) : traceClosest(o, d, 192.0, sh); ts = hs ? sh.t : 192.0; }
+        if (wTexel && bent && hs && (sh.info & INFO_ENTITY) != 0u) wStore = false;      // mobs move: never reuse what shows one
         Hit th;
         bool ht = ts > 0.001 && traceTransl(o, d, ts, true, th);
         float seg = ht ? th.t : max(ts, 0.0);
@@ -135,7 +139,7 @@ vec3 traceDielectric(vec3 camD, float tSolid, vec3 solidCol, uint solidKey, vec3
             else if (hs) {
                 // bent by less than about a texel: keep the primary ray's full shading. (Deciding by texel identity drew thin lines along
                 // the texel borders, because the two ways of shading a surface are not exactly equal.)
-                bool near = solidKey != 0u && length(o + d * sh.t - camD * tSolid) < 0.09;
+                bool near = !wTexel && solidKey != 0u && length(o + d * sh.t - camD * tSolid) < 0.09;
                 bg = near ? solidCol : min(radianceAt(sh, d, o), vec3(24.0));
             } else if (inW) bg = waterSource(wm, d, 1.0);
             else bg = d.y < 0.0 ? skyView(normalize(vec3(d.x, 0.03, d.z))) * 0.3 : skyView(d);
@@ -246,11 +250,27 @@ vec3 traceDielectric(vec3 camD, float tSolid, vec3 solidCol, uint solidKey, vec3
         float F = fresnelD(dot(Nm, Vt), n1, n2);
         bool bend = physical && !(vanilla && !entering);   // s-0576 u-0199: vanilla look from below = straight view, no warped window
         if (!entering && !bend) F = 0.0;
+        // Same election as mirrorShared (no second ray query call site): a cached texel ends the pixel here, after one surface query.
+        if (entering && bend && !bent && (u2.x & 32768u) != 0u) {
+            uint k = pcg(key ^ 0x2C9277B5u), now = u0.x;
+            vec3 old;
+            bool have = wshareRead(k, now, old, wSlot);
+            wStore = (wshareDue(now) || !have) && atomicExchange(mshare[wSlot].x, now) != now;
+            if (have && !wStore) {
+                L += T * old;
+                done = true;
+                break;
+            }
+            wTexel = true;
+            wKey = k;                          // camera ray, nothing in front: L = 0 and T = 1 here
+            Hp = Pk;                          // from here on the ray is the texel's, not the pixel's
+            d = -Vt;
+        }
         if (entering) {
             wm = waterMedium(th.tint);
             if (mirrors < 2 && F * max(T.r, max(T.g, T.b)) > 0.004) {
                 vec3 R = keepSide(reflect(-Vt, Nm), n, 1.0);
-                L += T * mirrorShared(!bent, key, Pk + n * 0.003, R, 256.0, true) * (F * water1.y);
+                L += T * mirrorShared(!bent && !wTexel, key, Pk + n * 0.003, R, 256.0, true) * (F * water1.y);
                 mirrors++;
             }
             if (!vanilla) T *= 1.0 - F;
@@ -291,6 +311,7 @@ vec3 traceDielectric(vec3 camD, float tSolid, vec3 solidCol, uint solidKey, vec3
         if (max(T.r, max(T.g, T.b)) < 0.01) { done = true; break; }
     }
     if (!done) L += T * (inW ? waterSource(wm, d, 1.0) : mirrorRadiance(o, d, 64.0, true));      // still bouncing inside after 12 surfaces
+    if (wStore) wshareWrite(wKey, wSlot, u0.x, min(L, vec3(6.0e4)));
     // s-0537: coloured light is shown below the clipping point, so a red pane in front of a bright sky stays red instead of burning out to pink
     if (satPane > 0.0) L *= mix(1.0, min(1.0, 1.5 / max(max(L.r, max(L.g, L.b)) * f0.x, 1e-3)), satPane);
     if (tFirst >= 0.0 && u1.w == 0u) fogDist = tFirst;

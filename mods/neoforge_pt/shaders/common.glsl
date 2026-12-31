@@ -1848,3 +1848,31 @@ vec3 mirrorShared(bool share, uint key, vec3 o, vec3 R, float range, bool sunDis
     }
     return L;
 }
+
+// Water texels (modpack issue #1): their own half of the buffer, so the mirror cache above behaves exactly as before.
+// Slot = (claim frame, check, rg, b | write stamp), two ways per set: a single miss makes its whole GPU warp pay for the ray.
+// Claiming only touches x, so the old value stays readable while the elected ray is in flight; it is usable for twice the period.
+const uint WSHARE_BASE = 1u << 19, WSHARE_MASK = (1u << 19) - 1u;
+uint wshareCheck(uint k, uvec2 v) { return k ^ pcg(v.x ^ pcg(v.y)); }
+// Whose turn to refresh goes by 8x8 screen tile, not by texel, so whole warps trace or skip.
+bool wshareDue(uint now) { return ((gl_GlobalInvocationID.x >> 3) + (gl_GlobalInvocationID.y >> 3) * 2u + now) % MSHARE_PERIOD == 0u; }
+// s = the way that holds k, else the way to claim
+bool wshareRead(uint k, uint now, out vec3 val, out uint s) {
+    uint a = WSHARE_BASE + (k & WSHARE_MASK & ~1u);
+    for (uint i = 0u; i < 2u; i++) {
+        uint chk = mshare[a + i].y;
+        uvec2 v = mshare[a + i].zw;
+        if (chk != wshareCheck(k, v)) continue;
+        s = a + i;
+        val = vec3(unpackHalf2x16(v.x), unpackHalf2x16(v.y).x);
+        return ((now - (v.y >> 16)) & 0xFFFFu) <= 2u * MSHARE_PERIOD;
+    }
+    s = mshare[a].x <= mshare[a + 1u].x ? a : a + 1u;
+    val = vec3(0.0);
+    return false;
+}
+void wshareWrite(uint k, uint s, uint now, vec3 val) {
+    uvec2 v = uvec2(packHalf2x16(val.rg), (packHalf2x16(vec2(val.b, 0.0)) & 0xFFFFu) | (now << 16));
+    mshare[s].zw = v;
+    mshare[s].y = wshareCheck(k, v);
+}
