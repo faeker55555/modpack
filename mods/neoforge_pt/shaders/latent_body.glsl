@@ -52,15 +52,17 @@ void main() {
     float s0 = rel0 * l0 * l0;
     float pr0 = max(min(n0, nCap) / ve0, 1e-6);
     vec4 z = latentOf(slot, gk.x, base);
-    vec4 R[32];
-    vec4 Q[32];                                      // luminance, precision, noise variance, squared distance
-    vec4 Z[32];
+    // s-0650: 4 bytes per neighbour instead of 48 (less private memory). rad is re-read from the cache (not written by this pass),
+    // z is read in the second loop, noise variance = l * l / precision, the distance follows from the NB index.
+    uint S[32];                                      // cache slot | NB index << 26
     int cnt = 0;
     float ws = pr0, wl = l0 * pr0;
+    float swn = 0.0, mn = 0.0, m2 = 0.0;             // running weighted mean / spread of the neighbours' luminance
     // 11 x 11 texels touch at most 4 x 4 tiles of 4 x 4
     ivec2 tl = ivec2(tc[a] - 5, tc[b] - 5) >> 2;
-    int tileAt[16], tileMiss[16];
-    for (int i = 0; i < 16; i++) { tileAt[i] = -1; tileMiss[i] = 0; }
+    int tileAt[16];
+    uint tileMiss = 0u;                              // 2 bits per tile, counts 0..2
+    for (int i = 0; i < 16; i++) { tileAt[i] = -1; }
     tileAt[((tc[a] >> 2) - tl.x) + 4 * ((tc[b] >> 2) - tl.y)] = int(slot & ~15u);
     for (int q = 0; q < 32; q++) {
         ivec3 t2 = tc;
@@ -69,9 +71,9 @@ void main() {
         int ti = ((t2[a] >> 2) - tl.x) + 4 * ((t2[b] >> 2) - tl.y);
         uint k2 = texKey(t2, ax, face), ns = tileAt[ti] >= 0 ? uint(tileAt[ti]) | (k2 & 15u) : 0xFFFFFFFFu;
         if (ns == 0xFFFFFFFFu || cache[ns].key != k2 || (cache[ns].count & CNT_MASK) == 0u) {
-            if (tileMiss[ti] > 1) continue;
+            if (((tileMiss >> (2 * ti)) & 3u) > 1u) continue;
             ns = cacheFind(k2);
-            if (ns == 0xFFFFFFFFu) { tileMiss[ti]++; continue; }
+            if (ns == 0xFFFFFFFFu) { tileMiss += 1u << (2 * ti); continue; }
             tileAt[ti] = int(ns & ~15u);
         }
         float n = float(cache[ns].count & CNT_MASK);
@@ -85,17 +87,15 @@ void main() {
         float w = pr * exp(-r2 * 0.12);
         ws += w;
         wl += w * l;
-        R[cnt] = r;
-        Z[cnt] = latentOf(ns, k2, base);
-        Q[cnt++] = vec4(l, pr, ve / n * l * l, r2);
-    }
-    float lg = wl / ws, sp = 0.0, swn = 0.0;
-    for (int i = 0; i < cnt; i++) {
-        float w = Q[i].y * exp(-Q[i].w * 0.12), d = Q[i].x - lg;
-        sp += d * d * w;
         swn += w;
+        float dm = l - mn;
+        mn += dm * w / max(swn, 1e-30);
+        m2 += w * dm * (l - mn);
+        S[cnt] = ns | (uint(q) << 26);
+        cnt++;
     }
-    sp /= max(swn, 1e-6);
+    float lg = wl / ws;
+    float sp = (m2 + swn * (mn - lg) * (mn - lg)) / max(swn, 1e-6);
     float dl = lg2(l0) - lg2(lg), dl0 = clamp(dl, -4.0, 4.0), lp0 = lg2(pr0) * 0.15, lsp = lg2(sp / (lg * lg) + 1e-4) * 0.12;
     vec4 f00 = vec4(dl0 * 0.5, lp0, lsp, min(abs(dl), 4.0) * 0.5);
     float w0 = pr0 * exp(clamp(dot(LO0, f00) + dot(LO1, z) + LOB, -12.0, 12.0));
@@ -104,13 +104,21 @@ void main() {
     float llg = lg2(lg), den = s0 + 1e-4 * lg * lg;
     vec4 B0 = LA03 * z + LBA0, B1 = LA13 * z + LBA1;       // own z is the same for every neighbour
     for (int i = 0; i < cnt; i++) {
-        float d = Q[i].x - l0;
-        vec4 i0 = vec4(clamp(lg2(Q[i].x) - llg, -4.0, 4.0) * 0.5, dl0 * 0.5, lg2(Q[i].y) * 0.15, lp0);
-        vec4 i1 = vec4(Q[i].w * 0.08, lsp, log(1.0 + d * d / (den + Q[i].z)) * 0.4, R[i].w - own.w);
-        vec4 h0 = max(LA00 * i0 + LA01 * i1 + LA02 * Z[i] + B0, vec4(0.0)), h1 = max(LA10 * i0 + LA11 * i1 + LA12 * Z[i] + B1, vec4(0.0));
+        uint ns = S[i] & 0x3FFFFFFu;
+        float n = float(cache[ns].count & CNT_MASK);
+        float ve = tasVarEff(uintBitsToFloat(cache[ns].st.x), n);
+        float pr = min(n, nCap) / ve;
+        ivec2 o = NB[S[i] >> 26];
+        float r2 = float(o.x * o.x + o.y * o.y);
+        vec4 r = cache[ns].rad;
+        float l = noiseLum(r.rgb + sunC * r.w) + eps, d = l - l0;
+        vec4 zi = latentOf(ns, cache[ns].key, base);
+        vec4 i0 = vec4(clamp(lg2(l) - llg, -4.0, 4.0) * 0.5, dl0 * 0.5, lg2(pr) * 0.15, lp0);
+        vec4 i1 = vec4(r2 * 0.08, lsp, log(1.0 + d * d / (den + l * l / pr)) * 0.4, r.w - own.w);
+        vec4 h0 = max(LA00 * i0 + LA01 * i1 + LA02 * zi + B0, vec4(0.0)), h1 = max(LA10 * i0 + LA11 * i1 + LA12 * zi + B1, vec4(0.0));
         vec4 k0 = max(LB00 * h0 + LB01 * h1 + LBB0, vec4(0.0)), k1 = max(LB10 * h0 + LB11 * h1 + LBB1, vec4(0.0));
-        float w = Q[i].y * exp(clamp(dot(LC0, k0) + dot(LC1, k1) + LCB, -12.0, 12.0));
-        sum += R[i] * w;
+        float w = pr * exp(clamp(dot(LC0, k0) + dot(LC1, k1) + LCB, -12.0, 12.0));
+        sum += r * w;
         wsum += w;
         msg += (LM0 * k0 + LM1 * k1 + LMB) * w;
         msum += w;

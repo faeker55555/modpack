@@ -44,6 +44,9 @@ public final class ReconBench {
         MODES.put("hist+net", p -> { p.radianceCells = true; p.adaptive = false; p.historyCap = 60000; p.reconstruct = 2; });
         MODES.put("hist+latent", p -> { p.radianceCells = true; p.adaptive = false; p.historyCap = 60000; p.reconstruct = 3; });
         MODES.put("recon", p -> p.reconstruct = 1);
+        // s-0650: Artem's live settings (always-on reconstruction)
+        MODES.put("al", p -> { p.radianceCells = true; p.reconstruct = 3; p.reconstructAlways = true; });
+        MODES.put("af", p -> { p.radianceCells = true; p.reconstruct = 1; p.reconstructAlways = true; });
         MODES.put("cells+latent", p -> { p.radianceCells = true; p.reconstruct = 3; });
         MODES.put("cells+recon", p -> { p.radianceCells = true; p.reconstruct = 1; });
         MODES.put("cells+net", p -> { p.radianceCells = true; p.reconstruct = 2; });
