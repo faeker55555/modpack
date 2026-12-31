@@ -4,6 +4,7 @@
 // z lives behind the filt array (one more vec4 per cache slot): (texel key, z01, z23, 0). The key makes a reused slot start from z = 0.
 // Updated in place: a neighbour may already hold this frame's z (training was synchronous).
 #include "latent_net.glsl"
+#include "offgrid.glsl"
 layout(set = 0, binding = 16, std430) buffer LatBuf { uvec4 lat[]; };
 const uint REFRESH = 8u;
 // s-0578: 'always on' (u2.x bit 16384): no hand-over to the raw mean, and no texel counts as better than this many paths, so the net keeps smoothing.
@@ -37,6 +38,7 @@ void main() {
     bool always = (u2.x & 16384u) != 0u;
     float nCap = always ? ALWAYS_N : 65535.0;
     float rel0 = ve0 / max(min(n0, nCap), 1.0);
+    if ((gk.z & 16u) == 0u && (always || rel0 >= 0.25 * ad0.z * ad0.z)) { filt[slot] = offGridLight(idx, slot, gk, own, n0, nCap); return; }
     // A settled or unfiltered surface shows its own mean, but its z is still read by neighbours, so keep that current (new ones every frame).
     bool useOwn = (gk.z & 16u) == 0u || (!always && rel0 < 0.25 * ad0.z * ad0.z);
     uint base = uint(cache.length());

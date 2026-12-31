@@ -1261,6 +1261,37 @@ vec4 cellLight(Hit h, vec3 hp, inout uint rng) {
     return vec4(e, v);
 }
 
+// s-0668 (#7): the cells are piecewise constant (half a block and up), which on sloped flowing water showed as hard square and triangular patches. There this blends the
+// four cells around the texel along the surface plane (bilinear, taken at the 1/16 texel centre so the light stays one value per texel). Cells nobody has traced drop out.
+vec4 rcSmooth(Hit h, vec4 fallback) {
+    vec3 an = abs(h.n);
+    int ax = an.x > an.y ? (an.x > an.z ? 0 : 2) : (an.y > an.z ? 1 : 2);
+    int t1 = ax == 0 ? 1 : 0, t2 = ax == 2 ? 1 : 2;
+    if (an[ax] > 0.999) {      // flat water keeps the single lookup: it is most of the water on screen (frame cost, #1)
+        int c0 = rcFind(rcKey(h));
+        return c0 >= 0 && rcell[c0].n > 0.0 ? rcell[c0].rad : fallback;
+    }
+    float dist = length(vec3(sec[h.s].rx, sec[h.s].ry, sec[h.s].rz) + h.lp);
+    float cs = 0.5 * float(1 << (dist < 24.0 ? 0 : min(1 + int(floor(log2(dist * (1.0 / 24.0)))), 4)));
+    vec2 at = (floor(vec2(h.lp[t1], h.lp[t2]) * 16.0) + 0.5) / 16.0;
+    vec2 tc = at / cs - 0.5, i0 = floor(tc), f = tc - i0;
+    vec4 sum = vec4(0.0);
+    float wsum = 0.0;
+    for (int k = 0; k < 4; k++) {
+        vec2 o = vec2(float(k & 1), float(k >> 1)), m = mix(1.0 - f, f, o), q = (i0 + o + 0.5) * cs;
+        Hit hq = h;
+        hq.lp[t1] = q.x;
+        hq.lp[t2] = q.y;
+        hq.lp[ax] = h.lp[ax] - (h.n[t1] * (q.x - h.lp[t1]) + h.n[t2] * (q.y - h.lp[t2])) / h.n[ax];
+        int c = rcFind(rcKey(hq));
+        if (c < 0 || rcell[c].n <= 0.0) continue;
+        float w = m.x * m.y * min(rcell[c].n, 16.0);
+        sum += rcell[c].rad * w;
+        wsum += w;
+    }
+    return wsum > 0.05 ? sum / wsum : fallback;
+}
+
 // ------------------------------------------------------------------ what the sun passes on its way to a texel (s-0537, fx.x bit 0)
 // Shadow rays look straight through translucent glass and water, so a stained window threw white light and the sea floor was as bright as the beach. A texel the
 // sun reaches follows that ray once more, but only through sections that hold glass or water (instance mask 2: anywhere else the ray is a near-free miss):

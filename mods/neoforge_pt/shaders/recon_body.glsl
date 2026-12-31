@@ -6,6 +6,7 @@
 // Trained / fitted offline against converged references (train_recon.py, constants in recon_net.glsl).
 // Work is spent where it matters: young texels every frame, settled ones once per REFRESH frames (whole 4x4 tiles together, they share cache lines).
 #include "recon_net.glsl"
+#include "offgrid.glsl"
 const uint REFRESH = 8u;
 // s-0578: 'always on' (u2.x bit 16384): no hand-over to the raw mean, and no texel counts as better than this many paths, so the net keeps smoothing.
 const float ALWAYS_N = 12.0;
@@ -28,6 +29,7 @@ void main() {
     bool always = (u2.x & 16384u) != 0u;
     float nCap = always ? ALWAYS_N : 65535.0;
     float rel0 = ve0 / max(min(n0, nCap), 1.0);
+    if ((gk.z & 16u) == 0u && (always || rel0 >= 0.25 * ad0.z * ad0.z)) { filt[slot] = offGridLight(idx, slot, gk, own, n0, nCap); return; }
     if ((gk.z & 16u) == 0u || (!always && rel0 < 0.25 * ad0.z * ad0.z)) { filt[slot] = own; return; }
     Pix g = loadPix(idx);
     ivec3 tc;
