@@ -54,13 +54,15 @@ tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
 
 // ---------------------------------------------------------------- GLSL -> SPIR-V (needs glslc on PATH)
 def shaderOut = layout.buildDirectory.dir('generated/shaderRes')
-def shaderTasks = ['primary', 'compact', 'trace', 'cells', 'recon', 'reconnet', 'reconlat', 'sky', 'fog', 'resolve', 'upscale'].collect { name ->
+def shaderTasks = ['primary', 'compact', 'trace', 'cells', 'recon', 'reconnet', 'reconlat', 'sky', 'fog', 'resolve', 'upscale', 'translist', 'transl'].collect { name ->
     tasks.register("shader_${name}", Exec) {
         def outFile = shaderOut.get().file("texelrt/shaders/pass_${name}.spv").asFile
         inputs.dir('shaders')
         outputs.file(outFile)
         doFirst { outFile.parentFile.mkdirs() }
-        commandLine 'glslc', '--target-env=vulkan1.2', '-O', '-I', 'shaders', "shaders/pass_${name}.comp", '-o', outFile.absolutePath
+        // pass_transl is pass_resolve.comp built as the water / glass texel pass
+        def src = name == 'transl' ? ['-DTRANSL_PASS', 'shaders/pass_resolve.comp'] : ["shaders/pass_${name}.comp"]
+        commandLine(['glslc', '--target-env=vulkan1.2', '-O', '-I', 'shaders'] + src*.toString() + ['-o', outFile.absolutePath])
     }
 }
 

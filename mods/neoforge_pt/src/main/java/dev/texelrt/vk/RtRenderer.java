@@ -60,9 +60,11 @@ public final class RtRenderer implements AutoCloseable {
     private static final int UBO_SIZE = 208 + 16 + EV_RING * 32 + 32 + 32 + 16 + MAX_ANIMS * 16 + 48 + 16 + 512;   // + lodOrigin + lodMask[32]
     /** Volumetric fog cell cache: 2^19 cells of 32 bytes (mirrors FOG_MASK in common.glsl). */
     private static final long FOG_BYTES = (1L << 19) * 32L;
-    /** Per-texel reflection reuse of the glass / water pass (binding 19): 2^20 slots of 16 B. Off with -Dtexelrt.mirrorReuse=false. */
-    private static final long MIRROR_BYTES = (1L << 20) * 16L;
-    private static final boolean MIRROR_REUSE = !"false".equals(System.getProperty("texelrt.mirrorReuse"));
+    /**
+     * Water / glass texel pass (binding 19): 16 B indirect header, 2^22 texel slots of 16 B, list of up to 2^22 pixels (TexBuf in common.glsl).
+     * Water and glass mirrors are only traced by pass_transl; pass_resolve reads this table.
+     */
+    private static final long MIRROR_BYTES = 16L + (1L << 22) * 16L + (1L << 22) * 4L;
     /** Emissive triangle light list: header (16 bytes) + MAX_LIGHTS * 5 vec4. */
     public static final int MAX_LIGHTS = 8192;
     private static final int LIGHT_STRIDE = 22;
@@ -115,6 +117,7 @@ public final class RtRenderer implements AutoCloseable {
 
     private long capPx;                    // allocated capacity (pixels) of gbuf/winBuf/outBuf/readback; may exceed the active size
     private GpuBuffer winBuf;
+    private long transListPipeline, translPipeline;
     private long compactPipeline, cellsPipeline, reconPipeline, reconNetPipeline, reconLatPipeline, skyPipeline, fogPipeline;
     /** Sizes mirror SKY_W/SKY_H and FROX_W/H/D in common.glsl. */
     private static final int SKY_TEXELS = 64 * 48, FROX_COLS = 128 * 72, FROX_SLICES = 24;
@@ -1079,6 +1082,7 @@ public final class RtRenderer implements AutoCloseable {
                     memBarrier(cb, stack, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                         VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
                 }
+                if (i == 2) recordTranslucentTexels(cb, stack, gx, gy);     // part of the resolve stage it replaces work in
                 vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pipelines[i]);
                 if (i == 1) vkCmdDispatchIndirect(cb, winBuf.buffer, 0);
                 else vkCmdDispatch(cb, gx, gy, 1);
@@ -1159,6 +1163,26 @@ public final class RtRenderer implements AutoCloseable {
         cpuMs[2] = (tC - tB) / 1e6;
         cpuMs[3] = lastSubmitNs / 1e6;
         cpuMs[7] = lightBuildNs / 1e6;
+    }
+
+    /**
+     * Water and glass per texel. The list holds what the previous resolve pass asked for (panes behind the first one); pass_translist adds the first surface
+     * of every pixel, pass_transl traces the listed texels, then the list is emptied for this frame's resolve to ask again.
+     */
+    private void recordTranslucentTexels(VkCommandBuffer cb, MemoryStack stack, int gx, int gy) {
+        memBarrier(cb, stack, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, transListPipeline);
+        vkCmdDispatch(cb, gx, gy, 1);
+        memBarrier(cb, stack, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
+            VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT);
+        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, translPipeline);
+        vkCmdDispatchIndirect(cb, mirrorBuf.buffer, 0);
+        memBarrier(cb, stack, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+            VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+        vkCmdUpdateBuffer(cb, mirrorBuf.buffer, 0, stack.ints(0, 1, 1, 0));
+        memBarrier(cb, stack, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+            VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
     }
 
     // ------------------------------------------------------------------ frame data
@@ -1546,7 +1570,7 @@ public final class RtRenderer implements AutoCloseable {
         if (p.toneMap == 1) uf |= 2048;
         if (p.autoExposure) uf |= 4096;
         if (fogFroxelsOn(p)) uf |= 8192;
-        if (MIRROR_REUSE) uf |= 32768;
+        uf |= 32768;
         // radiance cells age like the texel histories: with the drift clock, plus a cut when blocks changed since the last frame
         float cellKeep = (float) Math.exp(-Math.max(0.0, driftClock - prevCellDrift));
         if (evCount != prevCellEvents) cellKeep *= 0.15f;
@@ -1736,7 +1760,7 @@ public final class RtRenderer implements AutoCloseable {
         filtBuf = createFiltBuffer();
         skyBuf = GpuBuffer.create(c, SKY_TEXELS * 16L, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, GpuBuffer.DEVICE_LOCAL);
         froxBuf = GpuBuffer.create(c, (long) FROX_COLS * FROX_SLICES * 16L, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, GpuBuffer.DEVICE_LOCAL);
-        mirrorBuf = GpuBuffer.create(c, MIRROR_BYTES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, GpuBuffer.DEVICE_LOCAL);
+        mirrorBuf = GpuBuffer.create(c, MIRROR_BYTES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, GpuBuffer.DEVICE_LOCAL);
     }
 
     /** Reconstructed light per cache slot; a dummy (reconstruction off) when it does not fit. */
@@ -1879,7 +1903,7 @@ public final class RtRenderer implements AutoCloseable {
         if (old != null) ci.pInitialData(old);
         check(vkCreatePipelineCache(dev, ci, null, pc), "vkCreatePipelineCache");
         final long cache = pc.get(0);
-        String[] names = {"pass_primary", "pass_trace", "pass_resolve", "pass_compact", "pass_cells", "pass_recon", "pass_reconnet", "pass_sky", "pass_fog", "pass_reconlat"};
+        String[] names = {"pass_primary", "pass_trace", "pass_resolve", "pass_compact", "pass_cells", "pass_recon", "pass_reconnet", "pass_sky", "pass_fog", "pass_reconlat", "pass_translist", "pass_transl"};
         long[] out = new long[names.length];
         Throwable[] err = new Throwable[1];
         Thread[] ts = new Thread[names.length];
@@ -1893,6 +1917,7 @@ public final class RtRenderer implements AutoCloseable {
         if (err[0] != null) throw new IllegalStateException(err[0]);
         pipelines[0] = out[0]; pipelines[1] = out[1]; pipelines[2] = out[2];
         compactPipeline = out[3]; cellsPipeline = out[4]; reconPipeline = out[5]; reconNetPipeline = out[6]; skyPipeline = out[7]; fogPipeline = out[8]; reconLatPipeline = out[9];
+        transListPipeline = out[10]; translPipeline = out[11];
         try {
             if (pipelineCacheFile != null) {
                 PointerBuffer n = stack.mallocPointer(1);
@@ -2082,6 +2107,8 @@ public final class RtRenderer implements AutoCloseable {
         }
         if (upBuf != null) upBuf.close();
         vkDestroyPipeline(dev, compactPipeline, null);
+        vkDestroyPipeline(dev, transListPipeline, null);
+        vkDestroyPipeline(dev, translPipeline, null);
         vkDestroyPipeline(dev, cellsPipeline, null);
         vkDestroyPipeline(dev, reconPipeline, null);
         vkDestroyPipeline(dev, reconNetPipeline, null);

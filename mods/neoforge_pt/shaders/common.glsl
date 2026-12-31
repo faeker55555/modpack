@@ -936,6 +936,32 @@ float sunVisL(vec3 P, vec3 N, inout uint rng, out vec3 L) {        // L = the di
     if (dot(N, L) <= 0.0) return 0.0;
     return occludedM(P + N * 0.002, L, 1000.0, lightDir.y < 0.3 ? 0xFFu : rayMask(P)) ? 0.0 : 1.0;      // a low sun is hidden by far hills too
 }
+// modpack issue #3: a sun ray stopped by a SOLID subsurface block (snow ...) goes on through it, dimmed by the thickness crossed, so what lets light
+// through also casts a lighter shadow. o = ray start, L = direction towards the sun. Returns the share of the sunlight that arrives.
+const float SSS_SHADOW_MFP = 0.9;      // blocks: the light falls to 1/e
+float sunThroughSss(vec3 o, vec3 L) {
+    float f = 1.0, thick = 0.0;
+    bool inside = false;
+    for (int i = 0; i < 6; i++) {
+        Hit h;
+        if (!traceClosest(o, L, 1000.0, h)) return inside ? 0.0 : f;
+        if ((h.info & (INFO_ENTITY | INFO_FLAT | INFO_CUTOUT)) != 0u) return 0.0;
+        vec3 alb;
+        float em;
+        surfaceOf(h, alb, em);
+        Material m = decodePbr(h, alb);
+        if (m.sss <= 0.0) return 0.0;
+        if (inside) {                                   // the far face: h.t of material lies behind us
+            thick += h.t;
+            f *= m.sss * exp(-h.t / SSS_SHADOW_MFP) * dot(sqrt(alb), vec3(0.2126, 0.7152, 0.0722));
+            if (f < 0.02) return 0.0;
+        }
+        inside = !inside;
+        o += L * (h.t + 0.002);
+    }
+    return 0.0;
+}
+
 float sunVis(vec3 P, vec3 N, inout uint rng) { vec3 L; return sunVisL(P, N, rng, L); }
 
 // Sun visibility for subsurface scattering of a texel whose surface faces AWAY from the sun (s-0369: smooth version).
@@ -1815,64 +1841,84 @@ vec3 mirrorRadiance(vec3 o, vec3 R, float range, bool sunDisc) {
     return min(L, vec3(MIRROR_MAX));
 }
 
-// Reflection reuse (modpack issue #1). A smooth pane or water texel seen by the unbent camera ray mirrors exactly one ray: origin, view
-// vector and normal all come from the texel centre. Close up hundreds of pixels share that texel, so one of them (elected per frame)
-// traces it every MSHARE_PERIOD frames and the others read the result. Refreshing every frame put a tracing pixel into most
-// 32-wide GPU warps, which then pay nearly the full ray cost. Slot = (write frame, check, rg, b); the check word binds key,
-// value and frame, so a collision or a torn read just falls back to tracing.
-layout(set = 0, binding = 19, std430) coherent buffer MirrorBuf { uvec4 mshare[]; };
-const uint MSHARE_MASK = (1u << 19) - 1u;
-const uint MSHARE_PERIOD = 4u;     // a texel is re-traced every 4th frame (phases spread by key)
-uint mshareCheck(uint k, uvec2 v, uint frame) { return k ^ pcg(v.x ^ pcg(v.y ^ pcg(frame))); }
+// ------------------------------------------------------------------ translucent texels (modpack issue #1)
+// What a water or glass TEXEL shows of the world (its mirror ray; for refracting water everything behind the surface) starts at the texel centre with the
+// texel's view vector, so it is the same for every pixel of the texel. It is computed once per texel, by its own pass: pass_translist picks one pixel for
+// every visible texel that is due, pass_transl (pass_resolve.comp with -DTRANSL_PASS) traces those densely packed pixels and writes the table, and
+// pass_resolve only reads it. A texel is re-traced every TEX_PERIOD frames (phases spread by key); one that shows a mob is re-traced every frame.
+// Slot = (claim: frame | key bits, check, rg, b | write stamp), four ways per set (two ways left a few percent of the visible texels fighting for slots, and one
+// uncached pixel makes its whole subgroup pay for the trace). The check word binds key and value: a collision falls back to tracing.
+const uint TEX_SETS = 1u << 20, TEX_WAYS = 4u, TEX_PERIOD = 4u, TEX_LIST_CAP = 1u << 22;
+const uint TEX_VOLATILE = 0x8000u;                 // sign bit of b (never negative): valid for this frame only
+layout(set = 0, binding = 19, std430) coherent buffer TexBuf { uvec4 thdr; uvec4 tslot[1u << 22]; uint tlist[]; };   // thdr: groups, 1, 1, count
+uint tMirrorKey(uint key) { return pcg(key ^ 0x6D2B79F5u); }
+uint tBehindKey(uint key) { return pcg(key ^ 0x2C9277B5u); }
+uint tCheck(uint k, uvec2 v) { return k ^ pcg(v.x ^ pcg(v.y)); }
+// found: s = the slot that holds k. Otherwise s = the way written longer ago, the one to take over.
+bool tFind(uint k, uint now, out uvec2 val, out uint age, out uint s) {
+    uint a = (k & (TEX_SETS - 1u)) * TEX_WAYS;
+    uint oldest = 0u;
+    s = a;
+    for (uint i = 0u; i < TEX_WAYS; i++) {
+        uint chk = tslot[a + i].y;
+        uvec2 v = tslot[a + i].zw;
+        uint g = (now - (v.y >> 16)) & 0xFFFFu;
+        if (chk == tCheck(k, v)) { s = a + i; val = v; age = g; return true; }
+        if (g > oldest) { oldest = g; s = a + i; }
+    }
+    val = uvec2(0u);
+    age = 0xFFFFu;
+    return false;
+}
+bool tRead(uint k, out vec3 val) {
+    uvec2 v;
+    uint age, s;
+    bool found = tFind(k, u0.x, v, age, s);
+    val = vec3(unpackHalf2x16(v.x), unpackHalf2x16(v.y & 0x7FFFu).x);
+    return found && age <= 2u * TEX_PERIOD && ((v.y & TEX_VOLATILE) == 0u || age == 0u);
+}
+void tWrite(uint k, vec3 val, bool isVolatile) {
+    uvec2 old;
+    uint age, s;
+    tFind(k, u0.x, old, age, s);
+    val = clamp(val, vec3(0.0), vec3(6.0e4));
+    uvec2 v = uvec2(packHalf2x16(val.rg), (packHalf2x16(vec2(val.b, 0.0)) & 0x7FFFu) | (isVolatile ? TEX_VOLATILE : 0u) | (u0.x << 16));
+    tslot[s].zw = v;
+    tslot[s].y = tCheck(k, v);
+}
+// Lists `entry` (pixel | translucent surface number << 24) for pass_transl when the texel of k is missing or due: one claim per slot and frame.
+void tRequest(uint k, uint entry) {
+    uint now = u0.x, age, s;
+    uvec2 v;
+    bool found = tFind(k, now, v, age, s);
+    if (found && (v.y & TEX_VOLATILE) == 0u && age <= TEX_PERIOD && ((k >> 20) + now) % TEX_PERIOD != 0u) return;
+    uint claim = (now << 16) | (k >> 16);
+    if ((atomicExchange(tslot[s].x, claim) >> 16) == (now & 0xFFFFu)) return;
+    uint n = atomicAdd(thdr.w, 1u);
+    if (n >= TEX_LIST_CAP) return;
+    tlist[n] = entry;
+    atomicMax(thdr.x, n / 64u + 1u);
+}
+vec3 g_missCap = vec3(1.0e4);  // resolve pass: brightest a not-yet-traced mirror may look (local light proxy, so caves do not flash)
+uint g_texEntry = 0u;      // set by the resolve pass for panes BEHIND the first one; pass_translist only finds the first
 // `share` = this ray is the same for every pixel of the texel. One mirrorRadiance call site on purpose: a second inlined copy of the
 // ray queries at each caller made the resolve pass about 4x slower.
 vec3 mirrorShared(bool share, uint key, vec3 o, vec3 R, float range, bool sunDisc) {
     share = share && (u2.x & 32768u) != 0u;
-    uint k = pcg(key ^ 0x6D2B79F5u), s = k & MSHARE_MASK, now = u0.x;
-    bool hit = false, due = ((k >> 20) + now) % MSHARE_PERIOD == 0u;
-    vec3 old = vec3(0.0);
+    uint k = tMirrorKey(key);
+#ifndef TRANSL_PASS
     if (share) {
-        uint at = mshare[s].x, chk = mshare[s].y;
-        uvec2 v = mshare[s].zw;
-        // at == now with the old value still in place: the elected pixel has claimed the slot but not written it yet
-        hit = (now - at <= MSHARE_PERIOD && chk == mshareCheck(k, v, at)) || (at == now && chk == mshareCheck(k, v, now - MSHARE_PERIOD));
-        old = vec3(unpackHalf2x16(v.x), unpackHalf2x16(v.y).x);
+        vec3 old;
+        bool ok = tRead(k, old);
+        if (g_texEntry >= (1u << 24)) tRequest(k, g_texEntry);      // filled for the next frame
+        if (ok || old != vec3(0.0)) return old;                     // stale beats a guess
     }
-    bool mine = share && (due || !hit) && atomicExchange(mshare[s].x, now) != now;
-    if (hit && !mine) return old;
+    // No mirror trace in this pass, on purpose: merely inlining these ray queries here made glass cost ~1.7x (s-0661 A/B), even for
+    // pixels that never took the branch. pass_transl computes the value; until then (normally one frame) show a dim sky.
+    return min(skyView(R), g_missCap);
+#else
     vec3 L = mirrorRadiance(o, R, range, sunDisc);
-    if (mine) {
-        uvec2 v = uvec2(packHalf2x16(L.rg), packHalf2x16(vec2(L.b, 0.0)));
-        mshare[s].zw = v;
-        mshare[s].y = mshareCheck(k, v, now);
-    }
+    if (share) tWrite(k, L, false);
     return L;
-}
-
-// Water texels (modpack issue #1): their own half of the buffer, so the mirror cache above behaves exactly as before.
-// Slot = (claim frame, check, rg, b | write stamp), two ways per set: a single miss makes its whole GPU warp pay for the ray.
-// Claiming only touches x, so the old value stays readable while the elected ray is in flight; it is usable for twice the period.
-const uint WSHARE_BASE = 1u << 19, WSHARE_MASK = (1u << 19) - 1u;
-uint wshareCheck(uint k, uvec2 v) { return k ^ pcg(v.x ^ pcg(v.y)); }
-// Whose turn to refresh goes by 8x8 screen tile, not by texel, so whole warps trace or skip.
-bool wshareDue(uint now) { return ((gl_GlobalInvocationID.x >> 3) + (gl_GlobalInvocationID.y >> 3) * 2u + now) % MSHARE_PERIOD == 0u; }
-// s = the way that holds k, else the way to claim
-bool wshareRead(uint k, uint now, out vec3 val, out uint s) {
-    uint a = WSHARE_BASE + (k & WSHARE_MASK & ~1u);
-    for (uint i = 0u; i < 2u; i++) {
-        uint chk = mshare[a + i].y;
-        uvec2 v = mshare[a + i].zw;
-        if (chk != wshareCheck(k, v)) continue;
-        s = a + i;
-        val = vec3(unpackHalf2x16(v.x), unpackHalf2x16(v.y).x);
-        return ((now - (v.y >> 16)) & 0xFFFFu) <= 2u * MSHARE_PERIOD;
-    }
-    s = mshare[a].x <= mshare[a + 1u].x ? a : a + 1u;
-    val = vec3(0.0);
-    return false;
-}
-void wshareWrite(uint k, uint s, uint now, vec3 val) {
-    uvec2 v = uvec2(packHalf2x16(val.rg), (packHalf2x16(vec2(val.b, 0.0)) & 0xFFFFu) | (now << 16));
-    mshare[s].zw = v;
-    mshare[s].y = wshareCheck(k, v);
+#endif
 }

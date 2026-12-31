@@ -18,9 +18,10 @@ fetch() { [ -f "libs/$2" ] || curl -fsSL -o "libs/$2" "$M/$1/$LWJGL/$2"; }
 fetch lwjgl lwjgl-$LWJGL.jar
 fetch lwjgl lwjgl-$LWJGL-natives-linux.jar
 fetch lwjgl-vulkan lwjgl-vulkan-$LWJGL.jar
-for p in primary compact trace cells recon reconnet reconlat sky fog resolve upscale; do
+for p in primary compact trace cells recon reconnet reconlat sky fog resolve upscale translist; do
   glslc --target-env=vulkan1.2 -O ${GLSLC_FLAGS:-} -I shaders "shaders/pass_$p.comp" -o "build_h/res/texelrt/shaders/pass_$p.spv"
 done
+glslc --target-env=vulkan1.2 -O ${GLSLC_FLAGS:-} -DTRANSL_PASS -I shaders shaders/pass_resolve.comp -o build_h/res/texelrt/shaders/pass_transl.spv
 (cd rust && cargo build --release -q)
 CP="libs/lwjgl-$LWJGL.jar:libs/lwjgl-vulkan-$LWJGL.jar:libs/lwjgl-$LWJGL-natives-linux.jar"
 rm -rf build_h/classes && mkdir -p build_h/classes

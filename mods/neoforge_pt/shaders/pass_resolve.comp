@@ -1,5 +1,8 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
+#ifdef TRANSL_PASS
+#define TRACE_1D
+#endif
 #include "common.glsl"
 
 // Pass C: shading, water, tone map, pack RGBA8.
@@ -96,6 +99,9 @@ vec3 keepSide(vec3 r, vec3 n, float side) {
 }
 
 // camD = pixel ray, tSolid / solidCol / solidKey = what the primary ray hit and its full shading. Returns the colour seen along camD.
+#ifdef TRANSL_PASS
+int g_want = 0;                                // the translucent surface this list entry asks for
+#endif
 vec3 traceDielectric(vec3 camD, float tSolid, vec3 solidCol, uint solidKey, vec3 light, ivec2 p, uint idx, inout float fogDist) {
     vec3 o = vec3(0.0), d = camD;
     vec3 L = vec3(0.0), T = vec3(1.0);
@@ -111,9 +117,13 @@ vec3 traceDielectric(vec3 camD, float tSolid, vec3 solidCol, uint solidKey, vec3
     float satPane = 0.0;
     bool done = false;
     bool mirrored = false;                    // total internal reflection happened: the ray may meet the viewer
-    // modpack issue #1: with refraction on, everything behind a water surface (bed, volume, mirror) is computed per water TEXEL
-    bool wTexel = false, wStore = false;      // ray continues from the texel centre / this pixel writes the texel's result
-    uint wKey = 0u, wSlot = 0u;
+    // modpack issue #1: with refraction on, everything behind a water surface (bed, volume, mirror) belongs to the water TEXEL (see common.glsl)
+    bool wTexel = false, wVolatile = false;   // ray continues from the texel centre / it met something that moves
+    uint wKey = 0u;
+    int surf = -1;                            // number of the translucent surface along the ray
+#ifndef TRANSL_PASS
+    g_missCap = light * 2.0;
+#endif
 
     for (int i = 0; i < 12; i++) {
         Hit sh;
@@ -121,7 +131,7 @@ vec3 traceDielectric(vec3 camD, float tSolid, vec3 solidCol, uint solidKey, vec3
         float ts;
         if (!bent) { ts = tSolid - dist; hs = tSolid < 4095.0; }
         else { hs = mirrored ? traceMirror(o, d, 192.0, sh) : traceClosest(o, d, 192.0, sh); ts = hs ? sh.t : 192.0; }
-        if (wTexel && bent && hs && (sh.info & INFO_ENTITY) != 0u) wStore = false;      // mobs move: never reuse what shows one
+        if (wTexel && bent && hs && (sh.info & INFO_ENTITY) != 0u) wVolatile = true;     // mobs move: never reuse what shows one
         Hit th;
         bool ht = ts > 0.001 && traceTransl(o, d, ts, true, th);
         float seg = ht ? th.t : max(ts, 0.0);
@@ -154,6 +164,7 @@ vec3 traceDielectric(vec3 camD, float tSolid, vec3 solidCol, uint solidKey, vec3
             break;
         }
 
+        surf++;
         bool isGlassHit = (th.info & INFO_GLASS) != 0u;
         if (tFirst < 0.0) { tFirst = dist; glassFirst = isGlassHit; }
         uint key;
@@ -161,7 +172,10 @@ vec3 traceDielectric(vec3 camD, float tSolid, vec3 solidCol, uint solidKey, vec3
         uint rng = pcg(key ^ (u0.x * 0x9E3779B9u));
         vec3 Hp = o + d * th.t;
         vec3 n = th.n;                                // faces the ray
-        vec3 Vt = bent ? -d : normalize(-Pk);
+        // through flat glass the ray leaves as it came in: what such a surface mirrors is still one value per texel
+        // (frame texels bend it a little: up to ~25 degrees the value is still reused, else those thin strips trace and stall their whole subgroup)
+        bool straight = !bent || (!wTexel && !mirrored && dot(d, camD) > 0.9);
+        vec3 Vt = straight && !wTexel ? normalize(-Pk) : (bent ? -d : normalize(-Pk));
 
         if (isGlassHit) {
             if (th.back) {                            // ---- leaving a block: refract out, or stay in (total internal reflection)
@@ -189,9 +203,16 @@ vec3 traceDielectric(vec3 camD, float tSolid, vec3 solidCol, uint solidKey, vec3
             F = 2.0 * F / (1.0 + F);                  // two parallel faces mirror: the slab formula, so the exit face takes nothing more
             if (mirrors < 2 && F * max(T.r, max(T.g, T.b)) > 0.004) {
                 vec3 R = reflect(-Vt, dot(Ns, Vt) > 0.0 ? Ns : n);
-                if (rough > 0.004) R = mirrorDir(Vt, dot(Ns, Vt) > 0.0 ? Ns : n, n, rough, rng);
+                uint jitter = pcg(key);                       // fixed per texel: a rough pane mirrors a texel value too
+                if (rough > 0.004) R = mirrorDir(Vt, dot(Ns, Vt) > 0.0 ? Ns : n, n, rough, jitter);
                 R = keepSide(R, n, 1.0);
-                L += T * mirrorShared(!bent && rough <= 0.004, key, Pk + n * 0.003, R, 256.0, rough < 0.06) * F;
+                bool share = straight && !wTexel;
+#ifdef TRANSL_PASS
+                if (wTexel || (surf == g_want && share))
+#else
+                g_texEntry = surf > 0 ? idx | (uint(surf) << 24) : 0u;
+#endif
+                L += T * mirrorShared(share, key, Pk + n * 0.003, R, 256.0, rough < 0.06) * F;
                 mirrors++;
                 float glintK = smoothstep(0.06, 0.2, rough);      // s-0543: analytic sun lobe only for rough (labPBR) panes
                 vec3 Ld = lightDir.xyz;
@@ -204,6 +225,9 @@ vec3 traceDielectric(vec3 camD, float tSolid, vec3 solidCol, uint solidKey, vec3
                     if (max(g0.r, max(g0.g, g0.b)) > 0.002) L += T * min(g0, vec3(40.0)) * sunVis(Pk, n, rng);
                 }
             }
+#ifdef TRANSL_PASS
+            if (!wTexel && surf >= g_want) return vec3(0.0);
+#endif
             T *= 1.0 - F;
 
             // the body: stained glass is a coloured filter that deepens with thickness, ice absorbs red first and scatters a little
@@ -250,19 +274,22 @@ vec3 traceDielectric(vec3 camD, float tSolid, vec3 solidCol, uint solidKey, vec3
         float F = fresnelD(dot(Nm, Vt), n1, n2);
         bool bend = physical && !(vanilla && !entering);   // s-0576 u-0199: vanilla look from below = straight view, no warped window
         if (!entering && !bend) F = 0.0;
-        // Same election as mirrorShared (no second ray query call site): a cached texel ends the pixel here, after one surface query.
+        // a texel that pass_transl has computed ends the pixel here, after one surface query
+#ifdef TRANSL_PASS
+        if (entering && bend && !bent && g_want == 0 && (u2.x & 32768u) != 0u) {
+#else
         if (entering && bend && !bent && (u2.x & 32768u) != 0u) {
-            uint k = pcg(key ^ 0x2C9277B5u), now = u0.x;
+#endif
+            wKey = tBehindKey(key);
+#ifndef TRANSL_PASS
             vec3 old;
-            bool have = wshareRead(k, now, old, wSlot);
-            wStore = (wshareDue(now) || !have) && atomicExchange(mshare[wSlot].x, now) != now;
-            if (have && !wStore) {
+            if (tRead(wKey, old)) {
                 L += T * old;
                 done = true;
                 break;
             }
-            wTexel = true;
-            wKey = k;                          // camera ray, nothing in front: L = 0 and T = 1 here
+#endif
+            wTexel = true;                     // camera ray, nothing in front: L = 0 and T = 1 here
             Hp = Pk;                          // from here on the ray is the texel's, not the pixel's
             d = -Vt;
         }
@@ -270,7 +297,13 @@ vec3 traceDielectric(vec3 camD, float tSolid, vec3 solidCol, uint solidKey, vec3
             wm = waterMedium(th.tint);
             if (mirrors < 2 && F * max(T.r, max(T.g, T.b)) > 0.004) {
                 vec3 R = keepSide(reflect(-Vt, Nm), n, 1.0);
-                L += T * mirrorShared(!bent && !wTexel, key, Pk + n * 0.003, R, 256.0, true) * (F * water1.y);
+                bool share = straight && !wTexel;
+#ifdef TRANSL_PASS
+                if (wTexel || (surf == g_want && share))
+#else
+                g_texEntry = surf > 0 ? idx | (uint(surf) << 24) : 0u;
+#endif
+                L += T * mirrorShared(share, key, Pk + n * 0.003, R, 256.0, true) * (F * water1.y);
                 mirrors++;
             }
             if (!vanilla) T *= 1.0 - F;
@@ -283,6 +316,9 @@ vec3 traceDielectric(vec3 camD, float tSolid, vec3 solidCol, uint solidKey, vec3
                 L += T * surf * a;
                 T *= 1.0 - a;
             }
+#ifdef TRANSL_PASS
+            if (!wTexel && surf >= g_want) return vec3(0.0);
+#endif
         }
         if (!entering && !bend && vanilla && th.n.y < -0.5) {       // s-0576: seen from below the surface keeps its sprite, faintly, like vanilla
             vec4 tex = atlasTex(th.uv, th.anim, 0.0);
@@ -311,7 +347,9 @@ vec3 traceDielectric(vec3 camD, float tSolid, vec3 solidCol, uint solidKey, vec3
         if (max(T.r, max(T.g, T.b)) < 0.01) { done = true; break; }
     }
     if (!done) L += T * (inW ? waterSource(wm, d, 1.0) : mirrorRadiance(o, d, 64.0, true));      // still bouncing inside after 12 surfaces
-    if (wStore) wshareWrite(wKey, wSlot, u0.x, min(L, vec3(6.0e4)));
+    #ifdef TRANSL_PASS
+    if (wTexel) tWrite(wKey, L, wVolatile);
+#endif
     // s-0537: coloured light is shown below the clipping point, so a red pane in front of a bright sky stays red instead of burning out to pink
     if (satPane > 0.0) L *= mix(1.0, min(1.0, 1.5 / max(max(L.r, max(L.g, L.b)) * f0.x, 1e-3)), satPane);
     if (tFirst >= 0.0 && u1.w == 0u) fogDist = tFirst;
@@ -515,6 +553,21 @@ vec3 snowSparkle(uint key, vec3 Ng, vec3 L, vec3 V, float t) {
     return acc;
 }
 
+#ifdef TRANSL_PASS
+// Indirect over tlist: one pixel per water / glass texel that is due (found by pass_translist, or asked for by last frame's resolve).
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= min(thdr.w, TEX_LIST_CAP)) return;
+    uint idx = tlist[i] & 0xFFFFFFu;
+    g_want = int(tlist[i] >> 24);
+    uint W = uint(view.z);
+    ivec2 p = ivec2(idx % W, idx / W);
+    if (idx >= W * uint(view.w)) return;       // the window shrank since the request
+    Pix g = loadPix(idx);
+    float fogDist = 0.0;
+    traceDielectric(camRay(p), (g.k.z & 1u) != 0u ? g.pos.w : 4096.0, vec3(0.0), (g.k.z & 5u) == 1u ? g.k.x : 0u, vec3(0.0), p, idx, fogDist);   // writes the table
+}
+#else
 void main() {
     ivec2 p = ivec2(gl_GlobalInvocationID.xy);
     int W = int(view.z), H = int(view.w);
@@ -753,3 +806,4 @@ void main() {
     // s-0537: view depth in blocks behind the colour image: the presenter turns it into GL depth, so particles, rain and outlines are hidden by the traced surfaces
     outPix[uint(W * H) + idx] = floatBitsToUint((g.k.z & 1u) != 0u ? g.pos.w * dot(d, camFwd.xyz) : 1e9);
 }
+#endif

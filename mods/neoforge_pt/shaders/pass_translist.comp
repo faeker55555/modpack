@@ -1,0 +1,21 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+
+// Before pass_transl (see "translucent texels" in common.glsl): finds the water / glass texel under every pixel and lists ONE pixel per texel that has
+// to be (re)traced this frame. One surface query per pixel, a miss is almost free.
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy);
+    int W = int(view.z), H = int(view.w);
+    if (p.x >= W || p.y >= H || u0.y != 0u) return;
+    uint idx = uint(p.y * W + p.x);
+    uvec4 gk = pix[idx].k;
+    Hit th;
+    if (!traceTransl(vec3(0.0), camRay(p), (gk.z & 1u) != 0u ? pix[idx].pos.w : 4096.0, true, th)) return;
+    bool glass = (th.info & INFO_GLASS) != 0u;
+    if (glass ? th.back : u1.w != 0u) return;              // leaving a block / seen from under water: nothing belongs to the texel
+    uint key;
+    snapTexel(th, key);
+    uint k = !glass && water0.z > 0.5 ? tBehindKey(key) : tMirrorKey(key);
+    tRequest(k, idx);
+}

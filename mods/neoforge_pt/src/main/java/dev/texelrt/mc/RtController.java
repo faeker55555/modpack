@@ -831,6 +831,7 @@ private void queueNeighbours(long k) {
             // mobs / players / items: run the vanilla entity renderers into a capturing buffer source
             if (er != null) {
                 if (entities.atlasDirty()) renderer.setEntityAtlas(entities.atlas(), EntityCapture.ATLAS_W, EntityCapture.ATLAS_H);
+                rebaseEntities(er, camera, p);
                 renderer.setEntities(er.verts(), er.tris());
             } else {
                 renderer.setEntities(null, 0);
@@ -1024,6 +1025,22 @@ private void queueNeighbours(long k) {
         MemoryUtil.memCopy(MemoryUtil.memAddress(src), MemoryUtil.memAddress(presentCopy), col);
         if (depth != null) MemoryUtil.memCopy(MemoryUtil.memAddress(depth), MemoryUtil.memAddress(presentCopy) + col, bytes - col);
         return presentCopy;
+    }
+
+    /**
+     * modpack issue #4: entities are captured relative to the camera entity's eye, the rays start at {@code p.cam}, which also carries vanilla's view bobbing and
+     * hurt shake (useVanillaCamera). Without this shift mobs, pots and chests slide against the blocks while the player moves.
+     */
+    private static void rebaseEntities(EntityCapture.Result er, Camera camera, FrameParams p) {
+        Vec3 eye = camera.getPosition();
+        float dx = (float) (eye.x - p.camX), dy = (float) (eye.y - p.camY), dz = (float) (eye.z - p.camZ);
+        if (dx == 0f && dy == 0f && dz == 0f) return;
+        if (Math.random() < 0.05) com.mojang.logging.LogUtils.getLogger().info("S0657 entity rebase {} {} {}", dx, dy, dz);
+        java.nio.ByteBuffer v = er.verts();
+        int stride = dev.texelrt.vk.RtRenderer.VERTEX_SIZE;
+        for (int i = 0, o = v.position(); i < er.tris() * 3; i++, o += stride) {
+            v.putFloat(o, v.getFloat(o) + dx).putFloat(o + 4, v.getFloat(o + 4) + dy).putFloat(o + 8, v.getFloat(o + 8) + dz);
+        }
     }
 
     private FrameParams frameParams(ClientLevel level, Camera camera, float partialTick) {

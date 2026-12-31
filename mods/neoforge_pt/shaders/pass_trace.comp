@@ -30,6 +30,56 @@
 //                        weighted by bsdfHitWeight() / the sun-cone weight below
 // With MIS off only cosine sampling counts emission (the old behaviour, handy as an unbiased reference).
 
+// modpack issue #5: a texel that has just appeared because the LOD level of its face changed starts from what the same spot already knows at the
+// next level: the coarser texel over it when the camera comes closer, the mean of the finer texels under it when it moves away. It counts as a few
+// samples only, so its own paths soon outweigh the inherited value.
+const uint LOD_SEED_COUNT = 12u;
+void seedFromOtherLod(uint slot, Pix g) {
+    int lvl = int((g.k.w >> 4u) & 15u), maxL = int(ev0.w & 255u);
+    if ((g.k.z & 16u) == 0u || maxL <= 0) return;                  // world grid faces only
+    float T = f0.z;
+    vec3 an = abs(g.nrm.xyz);
+    int ax = an.x > an.y ? (an.x > an.z ? 0 : 2) : (an.y > an.z ? 1 : 2);
+    int a = ax == 0 ? 1 : 0;
+    int b = ax == 2 ? 1 : 2;
+    ivec3 camI = ivec3(int(u2.z), int(f3.w), int(u2.w));
+    vec3 wp = g.pos.xyz + f3.xyz;
+    int nf = int(floor(wp[ax] * T + 0.5)) + camI[ax] * int(T);
+    float TL = max(1.0, floor(T / float(1 << lvl)));
+    for (int side = 0; side < 2; side++) {
+        int other = side == 0 ? lvl + 1 : lvl - 1;                 // coarser first
+        if (other < 0 || other > maxL) continue;
+        float TO = max(1.0, floor(T / float(1 << other)));
+        if (TO == TL) continue;
+        int face = ax * 2 + (g.nrm[ax] > 0.0 ? 0 : 1) + 8 * other;
+        vec4 sum = vec4(0.0);
+        float n = 0.0, best = 0.0, reflW = 0.0;
+        for (int i = 0; i < (side == 0 ? 1 : 4); i++) {
+            vec3 q = wp;
+            if (side == 1) {
+                q[a] += ((i & 1) != 0 ? 0.25 : -0.25) / TL;
+                q[b] += ((i & 2) != 0 ? 0.25 : -0.25) / TL;
+            }
+            ivec3 tc;
+            tc[a] = int(floor(q[a] * TO)) + camI[a] * int(TO);
+            tc[b] = int(floor(q[b] * TO)) + camI[b] * int(TO);
+            tc[ax] = int(floor(float(nf) * TO / T + 0.5));
+            uint ns = cacheFind(texKey(tc, ax, face));
+            if (ns == 0xFFFFFFFFu) continue;
+            uint c = cache[ns].count & CNT_MASK;
+            if (c == 0u) continue;
+            sum += cache[ns].rad;
+            n += 1.0;
+            if (float(c) > best) { best = float(c); reflW = cache[ns].refl.w; }
+        }
+        if (n == 0.0) continue;
+        cache[slot].rad = sum / n;
+        cache[slot].refl.w = reflW;
+        cache[slot].count = (cache[slot].count & ~CNT_MASK) | min(uint(best), LOD_SEED_COUNT);
+        return;
+    }
+}
+
 void main() {
     uint tid = gl_GlobalInvocationID.x;
     if (tid >= winCount) return;
@@ -56,6 +106,7 @@ void main() {
 
     // ---- how many paths does this texel need this frame?
     bool adaptive = (ad1.x & 1u) != 0u;
+    if ((cache[slot].count & CNT_MASK) == 0u) seedFromOtherLod(slot, g);
     uint cw = cache[slot].count;
     uint cnt = cw & CNT_MASK;
     uvec4 st = cache[slot].st;
@@ -109,6 +160,7 @@ void main() {
         for (int s = 0; s < spp; s++) {
             vec3 Lsun;
             float v = sunVisL(P, N, rng, Lsun);  // direct sun at the texel itself (shaded in the resolve pass)
+            if (v == 0.0 && (u1.z & 64u) != 0u && dot(N, Lsun) > 0.0) v = sunThroughSss(P + N * 0.002, Lsun);
             vis += v;
             if (tinted && v > 0.0) { bool gl; tintSum += sunFilterL(P, N, Lsun, 1u, gl); }
             vec3 L = vec3(0.0);
