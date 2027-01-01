@@ -1222,6 +1222,10 @@ bool sampleLight(vec3 P, inout uint rng, out vec3 wi, out float dist, out vec3 L
 // in every scene with > 8192 emissive triangles, which left lava caves to pure chance (fireflies).
 bool lightMisActive() { return (u2.x & 1u) != 0u && lhead.x > 0u && (lhead.z == 0u || (u2.x & 128u) != 0u); }   // off while the list is capped: MIS with a capped list costs +2..9 ms GPU at aerial views (s-0338 measurement)
 
+#ifndef NEE_RR
+#define NEE_RR 0.25
+#endif
+
 // Next-event estimate of the cosine-weighted emissive light arriving at P (normal N), returned as
 // Le * cos / pdf * w_light, i.e. the integrand of E = (1/pi) * Int Li cos dw is this value / pi.
 vec3 lightNEE(vec3 P, vec3 N, inout uint rng) {
@@ -1231,10 +1235,15 @@ vec3 lightNEE(vec3 P, vec3 N, inout uint rng) {
     if (!sampleLight(o, rng, wi, dist, Le, pdfW)) return vec3(0.0);
     float cosV = dot(N, wi);
     if (cosV <= 0.0) return vec3(0.0);
-    if (occluded(o, wi, dist * 0.998 - 0.01)) return vec3(0.0);
     float pb = cosV / PI;
     float wl = pdfW * pdfW / (pdfW * pdfW + pb * pb);      // power heuristic against cosine sampling
-    return Le * (cosV / pdfW * wl);
+    vec3 c = Le * (cosV / pdfW * wl);
+    // s-0692: Russian roulette on the shadow ray. A sample that could add almost nothing is rarely tested and then weighted up: same expected
+    // value, and what one surviving sample returns stays bounded by NEE_RR (so no fireflies).
+    float q = clamp(max(c.r, max(c.g, c.b)) * (1.0 / NEE_RR), 0.05, 1.0);
+    if (q < 1.0 && rnd(rng) >= q) return vec3(0.0);
+    if (occluded(o, wi, dist * 0.998 - 0.01)) return vec3(0.0);
+    return c * (1.0 / q);
 }
 
 // Weight of a cosine-sampled ray that hit an emissive triangle (counterpart of lightNEE's wl).
