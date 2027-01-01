@@ -118,10 +118,13 @@ public final class RtRenderer implements AutoCloseable {
     private long capPx;                    // allocated capacity (pixels) of gbuf/winBuf/outBuf/readback; may exceed the active size
     private GpuBuffer winBuf;
     private long transListPipeline, translPipeline;
-    private long compactPipeline, cellsPipeline, reconPipeline, reconNetPipeline, reconLatPipeline, skyPipeline, fogPipeline;
+    private long compactPipeline, cellsPipeline, reconPipeline, reconNetPipeline, reconLatPipeline, skyPipeline, fogPipeline, regirPipeline;
     /** Sizes mirror SKY_W/SKY_H and FROX_W/H/D in common.glsl. */
     private static final int SKY_TEXELS = 64 * 48, FROX_COLS = 128 * 72, FROX_SLICES = 24;
-    private GpuBuffer skyBuf, froxBuf, mirrorBuf;
+    private GpuBuffer skyBuf, froxBuf, mirrorBuf, regirBuf;
+    /** ReGIR grid, mirrors regir.glsl: 16384 cells (16 B header + 4 B tag) of 64 slots of 32 B. */
+    private static final int REGIR_CELLS = 32 * 16 * 32, REGIR_SLOTS = 64;
+    private static final long REGIR_BYTES = REGIR_CELLS * (20L + REGIR_SLOTS * 32L);
     /** Eye adaptation (autoExposure): multiplier on FrameParams.exposure, last metered average luminance. */
     private float autoExp = 1f;
     private float meterLum = 0f, meterTime = 0f;
@@ -1071,6 +1074,7 @@ public final class RtRenderer implements AutoCloseable {
                 vkCmdFillBuffer(cb, cellBuf.buffer, 0, VK_WHOLE_SIZE, 0);
                 vkCmdFillBuffer(cb, filtBuf.buffer, 0, VK_WHOLE_SIZE, 0);
                 vkCmdFillBuffer(cb, mirrorBuf.buffer, 0, VK_WHOLE_SIZE, 0);
+                vkCmdFillBuffer(cb, regirBuf.buffer, 0, VK_WHOLE_SIZE, 0);
                 memBarrier(cb, stack, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                     VK_ACCESS_TRANSFER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
                 cacheCleared = true;
@@ -1123,6 +1127,12 @@ public final class RtRenderer implements AutoCloseable {
                     vkCmdDispatch(cb, gx, gy, 1);
                     memBarrier(cb, stack, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT,
                         VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT);
+                    if (regirOn(p)) {                        // ReGIR: refill the light grid cells the last frames asked for (part of the trace stage)
+                        vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, regirPipeline);
+                        vkCmdDispatch(cb, REGIR_CELLS * REGIR_SLOTS / 64, 1, 1);
+                        memBarrier(cb, stack, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                            VK_ACCESS_SHADER_WRITE_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+                    }
                 }
                 if (i == 2 && fogFroxelsOn(p)) {                // s-0534: fog grid, part of the resolve stage it replaces work in
                     vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, fogPipeline);
@@ -1526,7 +1536,7 @@ public final class RtRenderer implements AutoCloseable {
     /** TexelAS: advance the drift clock when lighting moved and update the GPU-time governor from the previous frame's pass_trace time. */
     private void updateAdaptive(FrameParams p) {
         float[] d = p.lightDir, c = p.lightColor;
-        int sig = java.util.Objects.hash(p.bounces, Float.floatToIntBits(p.emissionScale), p.mis, p.pbrFlags, Float.floatToIntBits(p.texelsPerBlock), p.pathsPerTexel, p.spatialReuse && rsvReady, p.spectral, p.radianceCells, p.physicalSky);
+        int sig = java.util.Objects.hash(p.bounces, Float.floatToIntBits(p.emissionScale), p.mis, p.pbrFlags, Float.floatToIntBits(p.texelsPerBlock), p.pathsPerTexel, p.spatialReuse && rsvReady, p.spectral, p.radianceCells, p.physicalSky, regirOn(p));
         if (prevLDir != null) {
             double dot = d[0] * prevLDir[0] + d[1] * prevLDir[1] + d[2] * prevLDir[2];
             double ang = Math.acos(Math.max(-1.0, Math.min(1.0, dot)));
@@ -1622,6 +1632,7 @@ public final class RtRenderer implements AutoCloseable {
         if (p.autoExposure) uf |= 4096;
         if (fogFroxelsOn(p)) uf |= 8192;
         uf |= 32768;
+        if (regirOn(p)) uf |= 65536;
         // radiance cells age like the texel histories: with the drift clock, plus a cut when blocks changed since the last frame
         float cellKeep = (float) Math.exp(-Math.max(0.0, driftClock - prevCellDrift));
         if (evCount != prevCellEvents) cellKeep *= 0.15f;
@@ -1665,6 +1676,10 @@ public final class RtRenderer implements AutoCloseable {
         b.putLong(frostBuf.address).putInt(p.frost != null ? 1 : 0).putFloat(p.frostFar);
         b.clear();
     }
+
+    /** A/B switch: -Dtexelrt.regir=false forces the old light sampling. */
+    private static final boolean NO_REGIR = "false".equals(System.getProperty("texelrt.regir"));
+    private static boolean regirOn(FrameParams p) { return p.regir && !NO_REGIR; }
 
     private static boolean fogFroxelsOn(FrameParams p) { return p.fogFroxels && p.fogDensity > 0f && p.fogSteps > 0 && !p.submerged && !p.lavaSubmerged; }
 
@@ -1826,6 +1841,7 @@ public final class RtRenderer implements AutoCloseable {
         filtBuf = createFiltBuffer();
         skyBuf = GpuBuffer.create(c, SKY_TEXELS * 16L, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, GpuBuffer.DEVICE_LOCAL);
         froxBuf = GpuBuffer.create(c, (long) FROX_COLS * FROX_SLICES * 16L, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, GpuBuffer.DEVICE_LOCAL);
+        regirBuf = GpuBuffer.create(c, REGIR_BYTES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, GpuBuffer.DEVICE_LOCAL);
         mirrorBuf = GpuBuffer.create(c, MIRROR_BYTES, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, GpuBuffer.DEVICE_LOCAL);
     }
 
@@ -1919,7 +1935,7 @@ public final class RtRenderer implements AutoCloseable {
                 VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
                 VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
                 VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
-                VK_DESCRIPTOR_TYPE_STORAGE_BUFFER};
+                VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER};
             VkDescriptorSetLayoutBinding.Buffer bindings = VkDescriptorSetLayoutBinding.calloc(types.length, stack);
             for (int i = 0; i < types.length; i++) {
                 bindings.get(i).binding(i).descriptorType(types[i]).descriptorCount(1).stageFlags(VK_SHADER_STAGE_COMPUTE_BIT);
@@ -1936,7 +1952,7 @@ public final class RtRenderer implements AutoCloseable {
             VkDescriptorPoolSize.Buffer ps = VkDescriptorPoolSize.calloc(4, stack);
             ps.get(0).type(VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR).descriptorCount(1);
             ps.get(1).type(VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER).descriptorCount(4);
-            ps.get(2).type(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).descriptorCount(16);
+            ps.get(2).type(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).descriptorCount(17);
             ps.get(3).type(VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER).descriptorCount(1);
             VkDescriptorPoolCreateInfo dpi = VkDescriptorPoolCreateInfo.calloc(stack).sType$Default().maxSets(1).pPoolSizes(ps);
             check(vkCreateDescriptorPool(dev, dpi, null, p), "descriptor pool");
@@ -1969,7 +1985,7 @@ public final class RtRenderer implements AutoCloseable {
         if (old != null) ci.pInitialData(old);
         check(vkCreatePipelineCache(dev, ci, null, pc), "vkCreatePipelineCache");
         final long cache = pc.get(0);
-        String[] names = {"pass_primary", "pass_trace", "pass_resolve", "pass_compact", "pass_cells", "pass_recon", "pass_reconnet", "pass_sky", "pass_fog", "pass_reconlat", "pass_translist", "pass_transl"};
+        String[] names = {"pass_primary", "pass_trace", "pass_resolve", "pass_compact", "pass_cells", "pass_recon", "pass_reconnet", "pass_sky", "pass_fog", "pass_reconlat", "pass_translist", "pass_transl", "pass_regir"};
         long[] out = new long[names.length];
         Throwable[] err = new Throwable[1];
         Thread[] ts = new Thread[names.length];
@@ -1983,7 +1999,7 @@ public final class RtRenderer implements AutoCloseable {
         if (err[0] != null) throw new IllegalStateException(err[0]);
         pipelines[0] = out[0]; pipelines[1] = out[1]; pipelines[2] = out[2];
         compactPipeline = out[3]; cellsPipeline = out[4]; reconPipeline = out[5]; reconNetPipeline = out[6]; skyPipeline = out[7]; fogPipeline = out[8]; reconLatPipeline = out[9];
-        transListPipeline = out[10]; translPipeline = out[11];
+        transListPipeline = out[10]; translPipeline = out[11]; regirPipeline = out[12];
         try {
             if (pipelineCacheFile != null) {
                 PointerBuffer n = stack.mallocPointer(1);
@@ -2023,7 +2039,7 @@ public final class RtRenderer implements AutoCloseable {
 
     private void updateDescriptors() {
         try (MemoryStack stack = stackPush()) {
-            VkWriteDescriptorSet.Buffer w = VkWriteDescriptorSet.calloc(20, stack);
+            VkWriteDescriptorSet.Buffer w = VkWriteDescriptorSet.calloc(21, stack);
             VkWriteDescriptorSetAccelerationStructureKHR asw = VkWriteDescriptorSetAccelerationStructureKHR.calloc(stack)
                 .sType$Default().pAccelerationStructures(stack.longs(tlas));
             w.get(0).sType$Default().dstSet(descSet).dstBinding(0).descriptorType(VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR)
@@ -2066,7 +2082,7 @@ public final class RtRenderer implements AutoCloseable {
                 .buffer((upBuf != null ? upBuf : outBuf).buffer).offset(0).range(VK_WHOLE_SIZE);
             w.get(14).sType$Default().dstSet(descSet).dstBinding(14)
                 .descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).descriptorCount(1).pBufferInfo(ubi);
-            GpuBuffer[] extra = {cellBuf, filtBuf, skyBuf, froxBuf, mirrorBuf};
+            GpuBuffer[] extra = {cellBuf, filtBuf, skyBuf, froxBuf, mirrorBuf, regirBuf};
             for (int i = 0; i < extra.length; i++) {
                 w.get(15 + i).sType$Default().dstSet(descSet).dstBinding(15 + i).descriptorType(VK_DESCRIPTOR_TYPE_STORAGE_BUFFER).descriptorCount(1)
                     .pBufferInfo(VkDescriptorBufferInfo.calloc(1, stack).buffer(extra[i].buffer).offset(0).range(VK_WHOLE_SIZE));
@@ -2163,7 +2179,7 @@ public final class RtRenderer implements AutoCloseable {
         pool.close();
         vkDestroyAccelerationStructureKHR(dev, tlas, null);
         vkDestroyAccelerationStructureKHR(dev, entBlas, null);
-        for (GpuBuffer b : new GpuBuffer[]{entVerts, entBlasBuf, lightBuf, ubo, sectionBuf, instanceBuf, tlasBuf, tlasScratch, gbuf, winBuf, statBuf, frostBuf, cacheBuf, rsvBuf, fogBuf, cellBuf, filtBuf, skyBuf, froxBuf, mirrorBuf, outBuf, readback, staging, scratch}) {
+        for (GpuBuffer b : new GpuBuffer[]{entVerts, entBlasBuf, lightBuf, ubo, sectionBuf, instanceBuf, tlasBuf, tlasScratch, gbuf, winBuf, statBuf, frostBuf, cacheBuf, rsvBuf, fogBuf, cellBuf, filtBuf, skyBuf, froxBuf, mirrorBuf, regirBuf, outBuf, readback, staging, scratch}) {
             if (b != null) b.close();
         }
         for (long p : pipelines) vkDestroyPipeline(dev, p, null);
@@ -2181,6 +2197,7 @@ public final class RtRenderer implements AutoCloseable {
         vkDestroyPipeline(dev, reconLatPipeline, null);
         vkDestroyPipeline(dev, skyPipeline, null);
         vkDestroyPipeline(dev, fogPipeline, null);
+        vkDestroyPipeline(dev, regirPipeline, null);
         vkDestroyPipelineLayout(dev, pipeLayout, null);
         vkDestroyDescriptorPool(dev, descPool, null);
         vkDestroyDescriptorSetLayout(dev, dsLayout, null);

@@ -1,0 +1,70 @@
+#version 460
+#extension GL_GOOGLE_include_directive : require
+#define TRACE_1D
+#include "common.glsl"
+
+// Fills the ReGIR light grid (regir.glsl): one invocation per slot, only cells queried in the last 2 frames. No rays.
+layout(local_size_x = 64) in;
+
+void main() {
+    uint gid = gl_GlobalInvocationID.x;
+    uint idx = gid / RG_SLOTS, s = gid % RG_SLOTS;
+    uvec4 h = rgh[idx];
+    if (h.x == 0u || u0.x + 1u - h.x > 2u || !regirOn()) return;
+    ivec3 c = ivec3(h.yzw);
+    vec3 centre = vec3(c * 4 - rgCamI()) - f3.xyz + 0.5 * RG_CELL;
+    uint rng = pcg(gid ^ pcg(u0.x * 0x9E3779B9u + 7u));
+    uint n = lhead.x;
+    float wsum = 0.0, selT = 0.0, selPdf = 0.0;
+    vec3 selQ = vec3(0.0), selN = vec3(0.0, 1.0, 0.0);
+    vec2 selUv = vec2(0.0);
+    uint selTint = 0u, selInfo = 0u;
+    for (int i = 0; i < REGIR_M; i++) {
+        float u = (float(i) + rnd(rng)) / float(REGIR_M);          // stratified over the CDF
+        uint lo = 0u, hi = n - 1u;
+        while (lo < hi) {
+            uint mid = (lo + hi) >> 1u;
+            if (uintBitsToFloat(lt[5u * mid].w) >= u) hi = mid; else lo = mid + 1u;
+        }
+        float pSel = uintBitsToFloat(lt[5u * lo].w) - (lo > 0u ? uintBitsToFloat(lt[5u * (lo - 1u)].w) : 0.0);
+        if (pSel <= 0.0) continue;
+        uvec4 a = lt[5u * lo], b = lt[5u * lo + 1u], cc = lt[5u * lo + 2u];
+        vec3 e1 = uintBitsToFloat(b.xyz), e2 = uintBitsToFloat(cc.xyz);
+        float r1 = rnd(rng), r2 = rnd(rng);
+        float su = sqrt(r1), bu = 1.0 - su, bv = r2 * su;
+        vec3 q = uintBitsToFloat(a.xyz) + e1 * bu + e2 * bv;
+        vec3 cn = cross(e1, e2);
+        float cl = length(cn);
+        if (cl < 1e-9) continue;
+        vec3 nL = cn / cl;
+        bool one = REGIR_ONESIDED != 0 && (cc.w & INFO_CUTOUT) == 0u;
+        if (one) nL *= float(REGIR_ONESIDED);
+        vec3 d = centre - q;
+        // conservative: a point of the (jittered) cell is at most 7 blocks from the centre, so nothing that could light it gets target 0
+        if (one && dot(nL, d) < -7.0) continue;
+        vec3 tc = vec3(float((b.w >> 16) & 255u), float((b.w >> 8) & 255u), float(b.w & 255u)) * (1.0 / 255.0);
+        float t = max(float(cc.w & 15u), 1.0) * max(dot(tc, vec3(0.3, 0.5, 0.2)), 0.05) / max(dot(d, d), 0.5 * RG_CELL * RG_CELL);
+        float pdfA = pSel / (0.5 * cl);
+        float w = t / pdfA;
+        wsum += w;
+        if (rnd(rng) * wsum < w) {
+            uvec4 uvA = lt[5u * lo + 3u], uvB = lt[5u * lo + 4u];
+            selQ = q; selN = nL; selT = t; selPdf = pdfA; selTint = b.w; selInfo = cc.w;
+            selUv = uintBitsToFloat(uvA.xy) * (1.0 - bu - bv) + uintBitsToFloat(uvA.zw) * bu + uintBitsToFloat(uvB.xy) * bv;
+        }
+    }
+    uvec4 ra = uvec4(0u), rb = uvec4(0u);
+    if (selT > 0.0) {
+        bool opaque;
+        vec3 Le = emittedRadiance(selInfo, selTint, selUv, opaque);
+        if (opaque && max(Le.r, max(Le.g, Le.b)) > 0.0) {
+            float W = wsum / (float(REGIR_M) * selT);
+            ra = uvec4(floatBitsToUint(selQ), floatBitsToUint(W));
+            bool one = REGIR_ONESIDED != 0 && (selInfo & INFO_CUTOUT) == 0u;
+            rb = uvec4(packRGB9E5(Le), octEnc32(selN), floatBitsToUint(selPdf), one ? 1u : 0u);
+        }
+    }
+    rgs[2u * gid] = ra;
+    rgs[2u * gid + 1u] = rb;
+    if (s == 0u) rgb[idx] = rgTag(c, u0.x);
+}

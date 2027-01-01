@@ -93,6 +93,8 @@ public final class FrameParams {
     public boolean spatialReuse = false;   // off by default: unbiased but no measured gain in the harness scenes, ~1.9x pass_trace (s-0341)
     /** s-0534: bounced light is read from a small world-space table of radiance cells (half a block face each) instead of being traced to the end. */
     public boolean radianceCells = false;
+    /** ReGIR world-space light grid (shaders/regir.glsl): receiver-aware choice among many lights, one shadow ray per path vertex. */
+    public boolean regir = true;
     /** s-0534: physically based sky (atmospheric scattering table, square sun / moon, stars) instead of the two-colour gradient. */
     public boolean physicalSky = false;
     /** s-0534: block clouds at y = 192 (needs physicalSky). */
@@ -146,7 +148,7 @@ public final class FrameParams {
         p.debugView = debugView; p.maxDistance = maxDistance; p.pbrFlags = pbrFlags;
         p.normalStrength = normalStrength; p.aoStrength = aoStrength; p.reflectionStrength = reflectionStrength;
         p.time = time; p.submerged = submerged; p.lavaSubmerged = lavaSubmerged;
-        p.mis = mis; p.spatialReuse = spatialReuse; p.spectral = spectral;
+        p.mis = mis; p.regir = regir; p.spatialReuse = spatialReuse; p.spectral = spectral;
         p.radianceCells = radianceCells; p.reconstruct = reconstruct; p.reconstructAlways = reconstructAlways;
         p.overcast = overcast;
         p.physicalSky = physicalSky; p.clouds = clouds; p.toneMap = toneMap; p.autoExposure = autoExposure; p.fogFroxels = fogFroxels;

@@ -54,7 +54,7 @@ tasks.withType(JavaCompile).configureEach { options.encoding = 'UTF-8' }
 
 // ---------------------------------------------------------------- GLSL -> SPIR-V (needs glslc on PATH)
 def shaderOut = layout.buildDirectory.dir('generated/shaderRes')
-def shaderTasks = ['primary', 'compact', 'trace', 'cells', 'recon', 'reconnet', 'reconlat', 'sky', 'fog', 'resolve', 'upscale', 'translist', 'transl'].collect { name ->
+def shaderTasks = ['primary', 'compact', 'trace', 'cells', 'recon', 'reconnet', 'reconlat', 'sky', 'fog', 'resolve', 'upscale', 'translist', 'transl', 'regir'].collect { name ->
     tasks.register("shader_${name}", Exec) {
         def outFile = shaderOut.get().file("texelrt/shaders/pass_${name}.spv").asFile
         inputs.dir('shaders')

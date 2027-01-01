@@ -1218,6 +1218,10 @@ bool sampleLight(vec3 P, inout uint rng, out vec3 wi, out float dist, out vec3 L
     return opaque;
 }
 
+uint packRGB9E5(vec3 c);
+vec3 unpackRGB9E5(uint v);
+#include "regir.glsl"
+
 // s-0534: with radiance cells a path has 1-2 vertices, so lamp sampling is affordable with a capped list too (unlisted lights keep weight 1: h.lw = 0). It was off
 // in every scene with > 8192 emissive triangles, which left lava caves to pure chance (fireflies).
 bool lightMisActive() { return (u2.x & 1u) != 0u && lhead.x > 0u && (lhead.z == 0u || (u2.x & 128u) != 0u); }   // off while the list is capped: MIS with a capped list costs +2..9 ms GPU at aerial views (s-0338 measurement)
@@ -1226,6 +1230,8 @@ bool lightMisActive() { return (u2.x & 1u) != 0u && lhead.x > 0u && (lhead.z == 
 // Le * cos / pdf * w_light, i.e. the integrand of E = (1/pi) * Int Li cos dw is this value / pi.
 vec3 lightNEE(vec3 P, vec3 N, inout uint rng) {
     vec3 o = P + N * 0.002;
+    vec3 rg;
+    if (regirOn() && regirNEE(P, N, rng, rg)) return rg;
     vec3 wi, Le;
     float dist, pdfW;
     if (!sampleLight(o, rng, wi, dist, Le, pdfW)) return vec3(0.0);
@@ -1233,7 +1239,8 @@ vec3 lightNEE(vec3 P, vec3 N, inout uint rng) {
     if (cosV <= 0.0) return vec3(0.0);
     if (occluded(o, wi, dist * 0.998 - 0.01)) return vec3(0.0);
     float pb = cosV / PI;
-    float wl = pdfW * pdfW / (pdfW * pdfW + pb * pb);      // power heuristic against cosine sampling
+    float pk = pdfW * regirMisK();
+    float wl = pk * pk / (pk * pk + pb * pb);      // power heuristic against cosine sampling
     return Le * (cosV / pdfW * wl);
 }
 
@@ -1243,7 +1250,7 @@ float bsdfHitWeight(Hit h, vec3 dir, float pb) {
     float W = uintBitsToFloat(lhead.y);
     float cosL = abs(dot(h.n, dir));
     if (W <= 0.0 || cosL < 1e-4 || h.area <= 0.0) return 1.0;
-    float pl = (h.lw / W) / h.area * h.t * h.t / cosL;
+    float pl = regirMisK() * (h.lw / W) / h.area * h.t * h.t / cosL;
     return pb * pb / (pb * pb + pl * pl);
 }
 

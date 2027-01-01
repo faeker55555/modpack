@@ -19,14 +19,20 @@ fetch() { [ -f "libs/$2" ] || curl -fsSL -o "libs/$2" "$M/$1/$LWJGL/$2"; }
 fetch lwjgl lwjgl-$LWJGL.jar
 fetch lwjgl lwjgl-$LWJGL-natives-linux.jar
 fetch lwjgl-vulkan lwjgl-vulkan-$LWJGL.jar
-for p in primary compact trace cells recon reconnet reconlat sky fog resolve upscale translist; do
-  glslc --target-env=vulkan1.2 -O ${GLSLC_FLAGS:-} -I shaders -I ../frost/src/main/resources/assets/faek_frost/shaders/include "shaders/pass_$p.comp" -o "build_h/res/texelrt/shaders/pass_$p.spv"
-done
-glslc --target-env=vulkan1.2 -O ${GLSLC_FLAGS:-} -DTRANSL_PASS -I shaders -I ../frost/src/main/resources/assets/faek_frost/shaders/include shaders/pass_resolve.comp -o build_h/res/texelrt/shaders/pass_transl.spv
-(cd rust && cargo build --release -q)
 CP="libs/lwjgl-$LWJGL.jar:libs/lwjgl-vulkan-$LWJGL.jar:libs/lwjgl-$LWJGL-natives-linux.jar"
-rm -rf build_h/classes && mkdir -p build_h/classes
-javac -Xlint:-options -d build_h/classes -cp "$CP" \
-  $(find src/main/java/dev/texelrt/vk src/main/java/dev/texelrt/geom src/main/java/dev/texelrt/scene src/main/java/dev/texelrt/harness -name '*.java')
+# HARNESS_NOBUILD=1 reuses the last build (A/B runs over several captures); the shaders are compiled in parallel (pass_resolve alone takes a minute)
+if [ "${HARNESS_NOBUILD:-0}" != 1 ]; then
+  pids=()
+  compile() { glslc --target-env=vulkan1.2 -O ${GLSLC_FLAGS:-} -I shaders -I ../frost/src/main/resources/assets/faek_frost/shaders/include "$@"; }
+  for p in primary compact trace cells recon reconnet reconlat sky fog resolve upscale translist regir; do
+    compile "shaders/pass_$p.comp" -o "build_h/res/texelrt/shaders/pass_$p.spv" & pids+=($!)
+  done
+  compile -DTRANSL_PASS shaders/pass_resolve.comp -o build_h/res/texelrt/shaders/pass_transl.spv & pids+=($!)
+  for i in "${pids[@]}"; do wait "$i"; done
+  (cd rust && cargo build --release -q)
+  rm -rf build_h/classes && mkdir -p build_h/classes
+  javac -Xlint:-options -d build_h/classes -cp "$CP" \
+    $(find src/main/java/dev/texelrt/vk src/main/java/dev/texelrt/geom src/main/java/dev/texelrt/scene src/main/java/dev/texelrt/harness -name '*.java')
+fi
 exec java ${JAVA_OPTS:-} -Djava.awt.headless=true -Dtexelrt.geom="$PWD/rust/target/release/texelrt-geom" \
   -cp "build_h/classes:build_h/res:$CP" dev.texelrt.harness.${HARNESS_MAIN:-Harness} "$@"
