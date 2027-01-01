@@ -452,7 +452,9 @@ public final class EntityCapture {
                 Object sub = chunkSub.get(ck);
                 if (sub == null) {
                     sub = SableBridge.containing(mc.level, x, z);
-                    chunkSub.put(ck, sub == null ? NONE : sub);
+                    // s-0688: the marker has to be used on this lookup too, else the first object of every chunk is dropped
+                    if (sub == null) sub = NONE;
+                    chunkSub.put(ck, sub);
                 }
                 if (sub != NONE) {
                     xf = xfs.computeIfAbsent(sub, s -> SableBridge.renderXf(s, partial));

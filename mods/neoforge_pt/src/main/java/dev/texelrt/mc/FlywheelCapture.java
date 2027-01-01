@@ -112,6 +112,54 @@ public final class FlywheelCapture {
         return e != null && e.level == level;
     }
 
+    /** Mining cracks on the instances that belong to {@code bp}; (dx, dy, dz) = block corner relative to the camera. */
+    static void cracks(ClientLevel level, BlockPos bp, VertexConsumer out, float dx, float dy, float dz) {
+        Eng eng = current;
+        if (eng == null || eng.level != level) return;
+        Vec3i o = eng.origin;
+        float ticks = level.getGameTime() + Minecraft.getInstance().getTimer().getGameTimeDeltaPartialTick(false);
+        Matrix4f m = new Matrix4f();
+        Vector3f v = new Vector3f();
+        float[] x = new float[3];
+        for (Inst<?> inst : eng.root.instancers.values()) {
+            Parsed[] meshes = null;
+            for (Entry en : inst.snapshot()) {
+                if (en.h.deleted || !en.h.visible) continue;
+                m.identity();
+                if (transform(en.inst, m, ticks / 20f, ticks, x) == 0 || Math.abs(m.determinant()) < 1e-12f) continue;
+                m.transformPosition(0.5f, 0.5f, 0.5f, v);
+                if (Mth.floor(v.x + o.getX()) != bp.getX() || Mth.floor(v.y + o.getY()) != bp.getY() || Mth.floor(v.z + o.getZ()) != bp.getZ()) continue;
+                if (meshes == null) meshes = inst.parsed();
+                // engine space -> camera relative
+                float sx = o.getX() - bp.getX() + dx, sy = o.getY() - bp.getY() + dy, sz = o.getZ() - bp.getZ() + dz;
+                for (Parsed p : meshes) {
+                    int per = p.quads ? 4 : 3, count = p.quads ? p.n : p.idx.length;
+                    for (int i = 0; i + per <= count; i += per) {
+                        for (int k = 0; k < 4; k++) {          // a triangle becomes a quad with a doubled corner
+                            int c = i + Math.min(k, per - 1), j = p.quads ? c : p.idx[c];
+                            m.transformPosition(p.px[j], p.py[j], p.pz[j], v);
+                            out.addVertex(v.x + sx, v.y + sy, v.z + sz).setColor(-1).setUv(0f, 0f).setOverlay(0).setLight(0xF000F0);
+                            m.transformDirection(p.nx[j], p.ny[j], p.nz[j], v).normalize();
+                            out.setNormal(v.x, v.y, v.z);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /** Applies the instance's vertex shader maths to {@code m}; returns the vertex mode, 0 = do not draw. */
+    private static int transform(Instance in, Matrix4f m, float seconds, float ticks, float[] x) {
+        int mode = hasCreate ? FlywheelCreate.prep(in, m, seconds, ticks, x) : -1;
+        if (mode >= 0) return mode;
+        if (in instanceof TransformedInstance t) m.mul(t.pose);
+        else if (in instanceof PosedInstance p) m.mul(p.pose);
+        else if (in instanceof OrientedInstance oi) {
+            m.translate(oi.posX + oi.pivotX, oi.posY + oi.pivotY, oi.posZ + oi.pivotZ).rotate(oi.rotation).translate(-oi.pivotX, -oi.pivotY, -oi.pivotZ);
+        } else return 0;
+        return 1;
+    }
+
     public static String stats() { return lastInstances + " flywheel instances, " + lastTris + " tris"; }
 
     public static boolean skipVanilla(BlockEntity be) {
@@ -355,7 +403,9 @@ public final class FlywheelCapture {
                 boolean q = n % 4 == 0 && ic == n / 4 * 6 && ic >= 6;
                 for (int i = 0; i < ic && q; i += 6) {
                     int b = i / 6 * 4;
-                    q = idx[i] == b && idx[i + 1] == b + 1 && idx[i + 2] == b + 2 && idx[i + 3] == b + 2 && idx[i + 4] == b + 3 && idx[i + 5] == b;
+                    // s-0688: Flywheel's own quad sequence is 0 1 2, 0 2 3; missing it split every Create quad into two degenerate ones
+                    q = idx[i] == b && idx[i + 1] == b + 1 && idx[i + 2] == b + 2
+                        && (idx[i + 3] == b + 2 && idx[i + 4] == b + 3 && idx[i + 5] == b || idx[i + 3] == b && idx[i + 4] == b + 2 && idx[i + 5] == b + 3);
                 }
                 p.quads = q;
                 p.idx = q ? null : idx;
@@ -438,17 +488,7 @@ public final class FlywheelCapture {
                     if (en.h.deleted) { inst.drop(en); continue; }
                     if (!en.h.visible) continue;
                     m.set(world);
-                    int mode = -1;
-                    if (hasCreate) mode = FlywheelCreate.prep(en.inst, m, seconds, ticks, x);
-                    if (mode < 0) {
-                        mode = 1;
-                        Instance in = en.inst;
-                        if (in instanceof TransformedInstance t) m.mul(t.pose);
-                        else if (in instanceof PosedInstance p) m.mul(p.pose);
-                        else if (in instanceof OrientedInstance oi) {
-                            m.translate(oi.posX + oi.pivotX, oi.posY + oi.pivotY, oi.posZ + oi.pivotZ).rotate(oi.rotation).translate(-oi.pivotX, -oi.pivotY, -oi.pivotZ);
-                        } else mode = 0;
-                    }
+                    int mode = transform(en.inst, m, seconds, ticks, x);
                     if (mode == 0) continue;
                     if (Math.abs(m.determinant()) < 1e-12f) continue;           // setZeroTransform = hidden
                     m.transformPosition(0.5f, 0.5f, 0.5f, tmp);

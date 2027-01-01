@@ -102,6 +102,8 @@ public final class SectionMesher {
                     } else if (!fs.isEmpty() && fs.is(FluidTags.LAVA)) {
                         fluidTag = FluidTags.LAVA;      // lava: opaque, emission 15, regular rays see it
                         verts += emitWater(level, x, y, z, fs);
+                    } else if (!fs.isEmpty()) {          // s-0688: any other fluid (Create honey and chocolate, ...): opaque surface
+                        verts += emitModFluid(level, x, y, z, fs);
                     }
                     for (BlockState part : SnowCompat.parts(level, pos, st)) {
                     st = part;
@@ -180,7 +182,26 @@ public final class SectionMesher {
 
     // ------------------------------------------------------------------ water
     private boolean isWater(BlockAndTintGetter level, BlockPos p) {
-        return level.getFluidState(p).is(fluidTag);
+        return same(level.getFluidState(p));
+    }
+
+    /** Same liquid as the one being emitted (water / lava by tag, a modded fluid by its type). */
+    private boolean same(FluidState f) {
+        return modFluid != null ? f.getType().isSame(modFluid) : f.is(fluidTag);
+    }
+
+    private net.minecraft.world.level.material.Fluid modFluid;     // s-0688: set while a fluid other than water / lava is emitted
+
+    private int emitModFluid(BlockAndTintGetter level, int x, int y, int z, FluidState fs) {
+        var ext = net.neoforged.neoforge.client.extensions.common.IClientFluidTypeExtensions.of(fs);
+        ResourceLocation still = ext.getStillTexture(fs, level, pos);
+        if (still == null) return 0;
+        modFluid = fs.getType();
+        try {
+            return emitWater(level, x, y, z, fs);
+        } finally {
+            modFluid = null;
+        }
     }
 
     /** Vanilla-like corner height of the water surface at block corner (cx, cz in {0,1}) of the block at {@link #pos}. */
@@ -193,7 +214,7 @@ public final class SectionMesher {
                 if (isWater(level, wa)) return 1.0f;
                 BlockState bs = level.getBlockState(wq);
                 FluidState f = bs.getFluidState();
-                if (f.is(fluidTag)) {
+                if (same(f)) {
                     float h = f.getOwnHeight();
                     float w = h >= 0.8f ? 10f : 1f;
                     sum += h * w;
@@ -213,11 +234,19 @@ public final class SectionMesher {
     private boolean iceMirror;          // s-0641: read once per section
 
     private int emitWater(BlockAndTintGetter level, int x, int y, int z, FluidState fs) {
-        boolean lava = fluidTag.equals(FluidTags.LAVA);
+        boolean lava = modFluid == null && fluidTag.equals(FluidTags.LAVA);
         int tint = lava ? 0xFFFFFFFF : (0xFF000000 | BiomeColors.getAverageWaterColor(level, pos));
         int info = lava ? 15 : (GeometryService.INFO_CUTOUT | GeometryService.INFO_WATER);
         int anim = lava ? lAnim : wAnim;
         if (lava) { cu0 = lu0; cv0 = lv0; cu1 = lu1; cv1 = lv1; } else { cu0 = wu0; cv0 = wv0; cu1 = wu1; cv1 = wv1; }
+        if (modFluid != null) {
+            var ext = net.neoforged.neoforge.client.extensions.common.IClientFluidTypeExtensions.of(fs);
+            TextureAtlasSprite sp = Minecraft.getInstance().getTextureAtlas(TextureAtlas.LOCATION_BLOCKS).apply(ext.getStillTexture(fs, level, pos));
+            cu0 = sp.getU0(); cv0 = sp.getV0(); cu1 = sp.getU1(); cv1 = sp.getV1();
+            anim = AnimTextures.idOf(sp.contents().name());
+            tint = 0xFF000000 | ext.getTintColor(fs, level, pos);
+            info = fs.getFluidType().getLightLevel(fs, level, pos) & 15;
+        }
         boolean covered = isWater(level, wa.set(pos.getX(), pos.getY() + 1, pos.getZ()));
         float[][] h = new float[2][2];
         for (int cx = 0; cx < 2; cx++) for (int cz = 0; cz < 2; cz++) h[cx][cz] = covered ? 1.0f : cornerHeight(level, cx, cz);

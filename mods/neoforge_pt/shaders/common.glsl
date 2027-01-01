@@ -1007,7 +1007,8 @@ Material decodePbr(Hit h, vec3 alb) {
     if (g > 229.5) {
         m.metal = true;
         int id = int(g + 0.5) - 230;
-        m.f0 = (id >= 0 && id < 8) ? METALS[id] : alb;     // 255 (and unknown ids): albedo is the F0
+        // s-0688: labPBR tints the built-in metals with the albedo; without it copper turns into a pale pink mirror
+        m.f0 = (id >= 0 && id < 8) ? METALS[id] * alb : alb;     // 255 (and unknown ids): albedo is the F0
     } else {
         m.f0 = vec3(g / 255.0);
     }

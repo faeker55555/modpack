@@ -90,6 +90,14 @@ public final class FlywheelCompat {
         }
     }
 
+    public static void cracks(ClientLevel level, net.minecraft.core.BlockPos bp, com.mojang.blaze3d.vertex.VertexConsumer out, float dx, float dy, float dz) {
+        try {
+            FlywheelCapture.cracks(level, bp, out, dx, dy, dz);
+        } catch (Throwable t) {
+            TexelRtMod.LOG.warn("TexelRT: Flywheel cracks failed: {}", t.toString());
+        }
+    }
+
     public static String stats() {
         try {
             return FlywheelCapture.stats();

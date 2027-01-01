@@ -44,6 +44,7 @@ final class AsyncMesher {
         private final int bx, by, bz;
         private final PalettedContainer<BlockState>[] sec;
         private final java.util.Map<BlockPos, net.neoforged.neoforge.client.model.data.ModelData> models = new java.util.HashMap<>();
+        private final java.util.Map<BlockPos, BlockEntity> entities = new java.util.HashMap<>();
         private final java.util.Map<BlockPos, BlockState> contained = new java.util.HashMap<>();
 
         /** s-0687: the block inside a snow-logged one (needs its block entity, so it is read on the render thread). */
@@ -74,6 +75,12 @@ final class AsyncMesher {
                             if (SnowCompat.isVariant(state)) contained.put(at.immutable(), SnowCompat.raw(level, at, state));
                         }
                     }
+                    // s-0688: live references, as vanilla's RenderChunkRegion hands out; Create's connected textures ask the block
+                    // entities which tanks / vaults form one multiblock
+                    for (var be : c.getBlockEntities().entrySet()) {
+                        int d = (be.getKey().getY() >> 4) - by;
+                        if (d >= 0 && d < 3) entities.put(be.getKey().immutable(), be.getValue());
+                    }
                     for (int y = 0; y < 3; y++) {
                         if (by + y < lo || by + y >= hi) continue;
                         LevelChunkSection s = c.getSection(c.getSectionIndexFromSectionY(by + y));
@@ -95,7 +102,7 @@ final class AsyncMesher {
         }
 
         @Override public FluidState getFluidState(BlockPos p) { return getBlockState(p).getFluidState(); }
-        @Override public BlockEntity getBlockEntity(BlockPos p) { return null; }
+        @Override public BlockEntity getBlockEntity(BlockPos p) { return entities.get(p); }
         @Override public net.neoforged.neoforge.client.model.data.ModelData getModelData(BlockPos p) {
             return models.getOrDefault(p, net.neoforged.neoforge.client.model.data.ModelData.EMPTY);
         }

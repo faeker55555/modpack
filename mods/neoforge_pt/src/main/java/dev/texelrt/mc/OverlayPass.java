@@ -121,6 +121,8 @@ public final class OverlayPass {
             int stage = Mth.clamp(set.last().getProgress(), 0, ModelBakery.DESTROY_TYPES.size() - 1);
             VertexConsumer vc = new SheetedDecalTextureGenerator(src.getBuffer(ModelBakery.DESTROY_TYPES.get(stage)), ps.last(), 1.0F);
             mc.getBlockRenderer().renderBreakingTexture(level.getBlockState(bp), bp, level, ps, vc, level.getModelData(bp));
+            // s-0688: kinetic blocks are drawn by Flywheel, whose own crumbling pass does not run on the capture backend
+            if (FlywheelCompat.nativeActive(level)) FlywheelCompat.cracks(level, bp, vc, (float) dx, (float) dy, (float) dz);
             ps.popPose();
         }
         src.endBatch();
