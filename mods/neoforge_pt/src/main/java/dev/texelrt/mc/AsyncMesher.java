@@ -43,6 +43,15 @@ final class AsyncMesher {
         private final ClientLevel level;
         private final int bx, by, bz;
         private final PalettedContainer<BlockState>[] sec;
+        private final java.util.Map<BlockPos, net.neoforged.neoforge.client.model.data.ModelData> models = new java.util.HashMap<>();
+        private final java.util.Map<BlockPos, BlockState> contained = new java.util.HashMap<>();
+
+        /** s-0687: the block inside a snow-logged one (needs its block entity, so it is read on the render thread). */
+        BlockState contained(BlockPos p, BlockState state) {
+            BlockState s = contained.get(p);
+            return s != null ? s : SnowCompat.raw(this, p, state);
+        }
+
         /** A chunk next to the section was not loaded: its faces there are provisional. */
         final boolean open;
 
@@ -57,6 +66,14 @@ final class AsyncMesher {
                 for (int x = 0; x < 3; x++) {
                     LevelChunk c = level.getChunkSource().getChunkNow(bx + x, bz + z);
                     if (c == null) { gap = true; continue; }
+                    if (x == 1 && z == 1) {
+                        for (BlockPos at : c.getBlockEntities().keySet()) {
+                            if (at.getY() >> 4 != sy) continue;
+                            models.put(at.immutable(), level.getModelData(at));
+                            BlockState state = c.getBlockState(at);
+                            if (SnowCompat.isVariant(state)) contained.put(at.immutable(), SnowCompat.raw(level, at, state));
+                        }
+                    }
                     for (int y = 0; y < 3; y++) {
                         if (by + y < lo || by + y >= hi) continue;
                         LevelChunkSection s = c.getSection(c.getSectionIndexFromSectionY(by + y));
@@ -79,6 +96,9 @@ final class AsyncMesher {
 
         @Override public FluidState getFluidState(BlockPos p) { return getBlockState(p).getFluidState(); }
         @Override public BlockEntity getBlockEntity(BlockPos p) { return null; }
+        @Override public net.neoforged.neoforge.client.model.data.ModelData getModelData(BlockPos p) {
+            return models.getOrDefault(p, net.neoforged.neoforge.client.model.data.ModelData.EMPTY);
+        }
         @Override public int getHeight() { return level.getHeight(); }
         @Override public int getMinBuildHeight() { return level.getMinBuildHeight(); }
         @Override public float getShade(Direction d, boolean shade) { return level.getShade(d, shade); }

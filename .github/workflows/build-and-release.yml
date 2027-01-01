@@ -34,6 +34,10 @@ jobs:
         working-directory: mods/bootstrapper
         run: ./gradlew --console=plain build
 
+      - name: Build FaekPack Frost
+        working-directory: mods/frost
+        run: ./gradlew --console=plain build
+
       - name: Build TexelRT (neoforge_pt)
         working-directory: mods/neoforge_pt
         run: ./gradlew --console=plain build
@@ -44,6 +48,7 @@ jobs:
           name: faekpack-jars
           path: |
             mods/bootstrapper/build/libs/faekpack-bootstrapper-*.jar
+            mods/frost/build/libs/faek-frost-*.jar
             mods/neoforge_pt/build/libs/texelrt-*.jar
 
       - name: Publish GitHub Release on tag
@@ -52,5 +57,6 @@ jobs:
         with:
           files: |
             mods/bootstrapper/build/libs/faekpack-bootstrapper-*.jar
+            mods/frost/build/libs/faek-frost-*.jar
             mods/neoforge_pt/build/libs/texelrt-*.jar
           generate_release_notes: true

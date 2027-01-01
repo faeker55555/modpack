@@ -13,6 +13,8 @@ in vec3 localPos;
 in vec3 faceNormal;
 in float shade;
 in float frost;
+flat in float iceFlag;
+flat in float wallTop;
 in float vertexDistance;
 in vec4 light;
 
@@ -21,7 +23,7 @@ out vec4 fragColor;
 void main() {
     vec3 n = floor(faceNormal + 0.5);
     ivec3 texel = ChunkOrigin * 16 + ivec3(floor((localPos - n * 0.01) * 16.0));
-    vec4 c = faekFrost(texel, n, frost);
+    vec4 c = faekFrost(texel, n, frost, int(wallTop) * 16 - 1 - texel.y, iceFlag > 0.5);
     if (c.a <= 0.0) discard;
     c.rgb *= light.rgb * shade;
     fragColor = linear_fog(c * ColorModulator, vertexDistance, FogStart, FogEnd, FogColor);

@@ -3,7 +3,6 @@ package dev.texelrt.mc;
 import dev.texelrt.geom.GeometryService;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
-import net.minecraft.client.renderer.ItemBlockRenderTypes;
 import net.minecraft.client.renderer.BiomeColors;
 import net.minecraft.client.renderer.RenderType;
 import net.minecraft.client.renderer.texture.TextureAtlas;
@@ -104,9 +103,15 @@ public final class SectionMesher {
                         fluidTag = FluidTags.LAVA;      // lava: opaque, emission 15, regular rays see it
                         verts += emitWater(level, x, y, z, fs);
                     }
+                    for (BlockState part : SnowCompat.parts(level, pos, st)) {
+                    st = part;
                     if (st.getRenderShape() != RenderShape.MODEL) continue;
                     BakedModel model = brd.getBlockModel(st);
-                    RenderType rt = ItemBlockRenderTypes.getChunkRenderType(st);
+                    // s-0686: models like Snow Real Magic's build their quads from block entity data
+                    ModelData data = model.getModelData(level, pos, st, level.getModelData(pos));
+                    random.setSeed(st.getSeed(pos));
+                    // one pass per render layer of the model, as vanilla does: composite models answer only for a named layer
+                    for (RenderType rt : model.getRenderTypes(st, random, data)) {
                     int info = st.getLightEmission(level, pos) & 15;
                     // s-0538: vanilla draws all of these layers with back-face culling and its models are made for it: a plant is two crossed planes with a front and a back
                     // quad on EXACTLY the same spot and mirrored textures. Without the flag a ray hits either one by chance and a texel turns into pixel noise.
@@ -132,7 +137,7 @@ public final class SectionMesher {
                         if (leaf && d != null && level.getBlockState(rel).getBlock() instanceof LeavesBlock) continue;
                         random.setSeed(seed);
                         int faceInfo = info;
-                        List<BakedQuad> quads = model.getQuads(st, d, random, ModelData.EMPTY, null);
+                        List<BakedQuad> quads = model.getQuads(st, d, random, data, rt);
                         for (int qi = 0; qi < quads.size(); qi++) {
                             BakedQuad q = quads.get(qi);
                             int tint = 0xFFFFFFFF;
@@ -158,6 +163,8 @@ public final class SectionMesher {
                             verts += emitQuad(q.getVertices(), x, y, z, tint, quadInfo, anim,
                                 lift * qd.getStepX(), lift * qd.getStepY(), lift * qd.getStepZ());
                         }
+                    }
+                    }
                     }
                 }
             }

@@ -257,9 +257,10 @@ public final class EntityCapture {
                 begin(0x40000000 ^ SableBridge.tagOf(xf.id, mp), xf, mp.getX(), mp.getY(), mp.getZ());
                 try {
                     net.minecraft.client.resources.model.BakedModel bm = brd.getBlockModel(bs);
-                    for (RenderType rt : bm.getRenderTypes(bs, rnd, net.neoforged.neoforge.client.model.data.ModelData.EMPTY)) {
+                    var md = bm.getModelData(level, mp, bs, level.getModelData(mp));
+                    for (RenderType rt : bm.getRenderTypes(bs, rnd, md)) {
                         rnd.setSeed(bs.getSeed(mp));
-                        brd.renderBatched(bs, mp, level, ps, src.getBuffer(rt), true, rnd, net.neoforged.neoforge.client.model.data.ModelData.EMPTY, rt);
+                        brd.renderBatched(bs, mp, level, ps, src.getBuffer(rt), true, rnd, md, rt);
                     }
                 } catch (Throwable t) {
                     skippedEntities++;

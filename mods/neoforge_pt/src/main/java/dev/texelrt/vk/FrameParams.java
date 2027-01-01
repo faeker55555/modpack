@@ -48,6 +48,7 @@ public final class FrameParams {
     public int[] frost;
     public int frostVersion;
     public float frostFar;
+    public int[] frostShips;
     public int pathsPerTexel = 2;
     /** TexelAS adaptive sampling: per-texel paths from convergence state (pathsPerTexel then only scales the history capacity, history x pathsPerTexel paths). */
     public boolean adaptive = true;

@@ -1609,6 +1609,8 @@ public final class RtRenderer implements AutoCloseable {
             frostBuf.mapped.asIntBuffer().put(p.frost);
             frostSeen = p.frostVersion;
         }
+        if (p.frostShips != null) frostBuf.mapped.asIntBuffer().put(65536, p.frostShips);
+        else frostBuf.mapped.putInt(65536 * 4, 0);
         b.putLong(frostBuf.address).putInt(p.frost != null ? 1 : 0).putFloat(p.frostFar);
         b.clear();
     }
@@ -1761,7 +1763,7 @@ public final class RtRenderer implements AutoCloseable {
     private int frostSeen = -1;
 
     private void createStaticBuffers() {
-        frostBuf = GpuBuffer.create(c, 65536 * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, GpuBuffer.HOST_VRAM, GpuBuffer.HOST);
+        frostBuf = GpuBuffer.create(c, (65536 + 4 + 8 * 16 + 8 * 4096) * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, GpuBuffer.HOST_VRAM, GpuBuffer.HOST);
         ubo = GpuBuffer.create(c, UBO_SIZE, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, GpuBuffer.HOST_VRAM, GpuBuffer.HOST);
         sectionBuf = GpuBuffer.create(c, (long) (MAX_SECTIONS + MAX_LOD + 1) * SECTION_INFO_SIZE, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, GpuBuffer.HOST_VRAM, GpuBuffer.HOST);
         lightBuf = GpuBuffer.create(c, 16L + (long) MAX_LIGHTS * 80L, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, GpuBuffer.HOST_VRAM, GpuBuffer.HOST);

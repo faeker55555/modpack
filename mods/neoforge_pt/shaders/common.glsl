@@ -867,8 +867,51 @@ vec4 lodInterp(Pix g, vec4 own) {
 #include "frost_pattern.glsl"
 
 // s-0686: texel rime / snow at a hit: sRGB colour + coverage. Same pattern and exposure rule as the faek_frost raster overlay.
+// s-0686: metal or very smooth texels (labPBR _s) glaze over with ice, rough ones collect snow
+bool frostIcy(Hit h) {
+    if ((u1.z & 1u) == 0u || (h.info & INFO_ENTATLAS) != 0u) return false;
+    vec4 st = textureLod(atlasS, h.uv, 0.0);
+    return st.g * 255.0 > 229.5 || st.r > 0.8;
+}
+
+// airship blocks are captured in world space: bring the hit into each ship's column grid
+vec4 frostShip(Hit h) {
+    FrostBuf fb = FrostBuf(frostAddr);
+    uint count = min(fb.c[65536], 8u);
+    vec3 rel = vec3(sec[h.s].rx, sec[h.s].ry, sec[h.s].rz) + h.lp;
+    for (uint i = 0u; i < count; i++) {
+        uint o = 65540u + i * 16u;
+        vec3 p, nl;
+        for (uint r = 0u; r < 3u; r++) {
+            vec4 row = vec4(uintBitsToFloat(fb.c[o + r * 4u]), uintBitsToFloat(fb.c[o + r * 4u + 1u]), uintBitsToFloat(fb.c[o + r * 4u + 2u]), uintBitsToFloat(fb.c[o + r * 4u + 3u]));
+            p[r] = dot(row.xyz, rel) + row.w;
+            nl[r] = dot(row.xyz, h.n);
+        }
+        nl = normalize(nl);
+        vec3 an = abs(nl);
+        if (max(an.x, max(an.y, an.z)) < 0.99) continue;
+        vec3 n = round(nl);
+        ivec2 size = ivec2(int(fb.c[o + 14u] & 65535u), int(fb.c[o + 14u] >> 16u));
+        ivec3 inner = ivec3(floor(p - n * 0.01)), probe = ivec3(floor(p + n * 0.01));
+        if (any(lessThan(inner.xz, ivec2(0))) || any(greaterThanEqual(inner.xz, size))) continue;
+        uint cols = 65536u + fb.c[o + 15u];
+        uint v = fb.c[cols + uint(inner.z * 64 + inner.x)];
+        float top = float(int(v >> 8u) - 2048);
+        if (v == 0u || p.y > top + 0.02) continue;        // above the deck: a mob or an item, not the ship
+        if (!any(lessThan(probe.xz, ivec2(0))) && !any(greaterThanEqual(probe.xz, size))) {
+            uint q = fb.c[cols + uint(probe.z * 64 + probe.x)];
+            if (q != 0u && p.y < float(int(q >> 8u) - 2048) - (n.y > 0.5 ? 0.995 : 0.005)) continue;
+        }
+        ivec3 texel = ivec3(int(fb.c[o + 12u]) * 16, 0, int(fb.c[o + 13u]) * 16) + ivec3(floor((p - n * 0.01) * 16.0));
+        return faekFrost(texel, n, float(v & 255u) * (1.0 / 255.0), int(top) * 16 - 1 - texel.y, frostIcy(h));
+    }
+    return vec4(0.0);
+}
+
 vec4 frostAt(Hit h) {
-    if (frostOn == 0u || (h.info & (INFO_ENTATLAS | INFO_ENTITY | INFO_WATER | INFO_GLASS)) != 0u) return vec4(0.0);
+    if (frostOn == 0u || (h.info & (INFO_WATER | INFO_GLASS | INFO_SELF)) != 0u) return vec4(0.0);
+    if ((h.info & INFO_ENTITY) != 0u) return frostShip(h);
+    if ((h.info & INFO_ENTATLAS) != 0u) return vec4(0.0);
     vec3 an = abs(h.n);
     if (max(an.x, max(an.y, an.z)) < 0.99) return vec4(0.0);
     vec3 n = round(h.n);
@@ -887,7 +930,15 @@ vec4 frostAt(Hit h) {
     }
     // flat far terrain has no texels to speak of: plain coverage
     if ((h.info & INFO_FLAT) != 0u) return vec4(0.91, 0.94, 0.98, n.y > 0.5 ? clamp((f - 0.2) * 1.3, 0.0, 1.0) : 0.0);
-    return faekFrost(so * 16 + ivec3(floor((h.lp - n * 0.01) * 16.0)), n, f);
+    ivec3 texel = so * 16 + ivec3(floor((h.lp - n * 0.01) * 16.0));
+    int below = -1;                                       // side faces: distance under the wall's top edge, from its own column
+    ivec3 wall = so + ivec3(floor(h.lp - n * 0.01));
+    ivec2 wrel = wall.xz - ivec2(int(u2.z), int(u2.w));
+    if (n.y < 0.5 && abs(wrel.x) <= 127 && abs(wrel.y) <= 127) {
+        uint w = FrostBuf(frostAddr).c[uint(wall.x & 255) | (uint(wall.z & 255) << 8)];
+        if (w != 0u) below = (int(w >> 8u) - 2048) * 16 - 1 - texel.y;
+    }
+    return faekFrost(texel, n, f, below, frostIcy(h));
 }
 
 void surfaceOf(Hit h, out vec3 alb, out float emis) {
@@ -968,10 +1019,10 @@ Material decodePbr(Hit h, vec3 alb) {
         m.ns = normalize(h.tn * xy.x + h.bn * xy.y + h.n * z);
     }
     m.ao = mix(1.0, nt.b, f1.y);
-    if (frostAt(h).a > 0.5) {            // s-0686: covered texels are rough dielectric, not the block underneath
+    if (frostAt(h).a > 0.2) {            // s-0686: covered texels are rough dielectric, not the block underneath
         m.metal = false;
         m.f0 = vec3(0.04);
-        m.alpha = max(m.alpha, 0.45);
+        m.alpha = frostIcy(h) ? 0.02 : max(m.alpha, 0.45);     // ice is glossy, snow is not
         m.ns = h.n;
     }
     return m;

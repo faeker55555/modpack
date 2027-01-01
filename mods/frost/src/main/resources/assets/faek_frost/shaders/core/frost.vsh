@@ -19,6 +19,8 @@ out vec3 localPos;
 out vec3 faceNormal;
 out float shade;
 out float frost;
+flat out float iceFlag;
+flat out float wallTop;
 out float vertexDistance;
 out vec4 light;
 
@@ -29,6 +31,8 @@ void main() {
     faceNormal = Normal;
     shade = Color.r;
     frost = Color.a;
+    iceFlag = Color.g;
+    wallTop = UV0.x;
     vertexDistance = fog_distance(pos, FogShape);
     light = minecraft_sample_lightmap(Sampler2, UV2);
 }

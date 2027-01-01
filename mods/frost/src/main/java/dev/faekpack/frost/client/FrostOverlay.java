@@ -43,6 +43,9 @@ final class FrostOverlay {
     static void clear() {
         for (Mesh m : MESHES.values()) if (m.buffer != null) m.buffer.close();
         MESHES.clear();
+        FrostSurface.clear();
+        for (Mesh m : SHIP_MESHES.values()) if (m.buffer != null) m.buffer.close();
+        SHIP_MESHES.clear();
     }
 
     static void render(RenderLevelStageEvent event) {
@@ -76,6 +79,7 @@ final class FrostOverlay {
             m.buffer.bind();
             m.buffer.drawWithShader(view, event.getProjectionMatrix(), shader);
         }
+        ships(event, cam);
         VertexBuffer.unbind();
         mc.gameRenderer.lightTexture().turnOffLightLayer();
         RenderSystem.polygonOffset(0f, 0f);
@@ -83,6 +87,76 @@ final class FrostOverlay {
         RenderSystem.disableBlend();
         RenderSystem.depthMask(true);
         FrostPerf.frame(System.nanoTime() - t0);
+    }
+
+    private static final java.util.IdentityHashMap<FrostShips.Ship, Mesh> SHIP_MESHES = new java.util.IdentityHashMap<>();
+
+    /** Airships: a mesh in the ship's own column grid, drawn through its pose. */
+    private static void ships(RenderLevelStageEvent event, Vec3 cam) {
+        var it = SHIP_MESHES.entrySet().iterator();
+        while (it.hasNext()) {
+            var e = it.next();
+            if (!FrostShips.SHIPS.contains(e.getKey())) {
+                if (e.getValue().buffer != null) e.getValue().buffer.close();
+                it.remove();
+            }
+        }
+        for (FrostShips.Ship s : FrostShips.SHIPS) {
+            Mesh m = SHIP_MESHES.computeIfAbsent(s, k -> new Mesh());
+            if (m.hash != s.version) {
+                m.hash = s.version;
+                buildShip(level, s, m);
+            }
+            if (m.buffer == null) continue;
+            try {
+                float partial = event.getPartialTick().getGameTimeDeltaPartialTick(false);
+                Matrix4f model = new Matrix4f(new org.joml.Matrix4d().translation(-cam.x, -cam.y, -cam.z)
+                    .mul(FrostShips.pose(s, partial)).translate(s.baseX, 0, s.baseZ));
+                shader.safeGetUniform("ChunkOffset").set(0f, 0f, 0f);
+                var origin = shader.getUniform("ChunkOrigin");
+                if (origin != null) origin.set(s.baseX, 0, s.baseZ);
+                m.buffer.bind();
+                m.buffer.drawWithShader(new Matrix4f(event.getModelViewMatrix()).mul(model), event.getProjectionMatrix(), shader);
+            } catch (ReflectiveOperationException ignored) {
+            }
+        }
+    }
+
+    private static void buildShip(ClientLevel level, FrostShips.Ship s, Mesh mesh) {
+        BufferBuilder out = new BufferBuilder(BYTES, VertexFormat.Mode.QUADS, DefaultVertexFormat.BLOCK);
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        BlockPos.MutableBlockPos air = new BlockPos.MutableBlockPos();
+        for (int lx = 0; lx < s.sizeX; lx++) {
+            for (int lz = 0; lz < s.sizeZ; lz++) {
+                int v = s.value(lx, lz);
+                if ((v & 255) <= 5) continue;
+                int top = (v >>> 8) - 2048, x = s.baseX + lx, z = s.baseZ + lz;
+                BlockState state = level.getBlockState(pos.set(x, top - 1, z));
+                int light = LevelRenderer.getLightColor(level, air.set(x, top, z));
+                for (AABB b : state.getShape(level, pos).toAabbs()) face(out, level, Direction.UP, b, lx, top - 1, lz, v & 255, light, top, FrostSurface.icy(state));
+                for (Direction dir : Direction.Plane.HORIZONTAL) {
+                    int n = s.value(lx + dir.getStepX(), lz + dir.getStepZ());
+                    int from = Math.max(n == 0 ? top - MAX_SIDE : (n >>> 8) - 2048, top - MAX_SIDE);
+                    for (int y = from; y < top; y++) {
+                        BlockState side = level.getBlockState(pos.set(x, y, z));
+                        if (side.isAir()) continue;
+                        air.set(x + dir.getStepX(), y, z + dir.getStepZ());
+                        if (level.getBlockState(air).isSolidRender(level, air)) continue;
+                        int l = LevelRenderer.getLightColor(level, air);
+                        for (AABB b : side.getShape(level, pos).toAabbs()) face(out, level, dir, b, lx, y, lz, v & 255, l, top, FrostSurface.icy(side));
+                    }
+                }
+            }
+        }
+        MeshData data = out.build();
+        if (data == null) {
+            if (mesh.buffer != null) { mesh.buffer.close(); mesh.buffer = null; }
+            return;
+        }
+        if (mesh.buffer == null) mesh.buffer = new VertexBuffer(VertexBuffer.Usage.STATIC);
+        mesh.buffer.bind();
+        mesh.buffer.upload(data);
+        VertexBuffer.unbind();
     }
 
     /** Rebuilds the few chunks whose frost, surface or age asks for it, nearest first. */
@@ -148,7 +222,7 @@ final class FrostOverlay {
                 boolean snowed = above.getBlock() instanceof net.minecraft.world.level.block.SnowLayerBlock;
                 if (!snowed && (v & 255) > 5 && state.getFluidState().isEmpty()) {
                     int light = LevelRenderer.getLightColor(level, air);
-                    for (AABB b : state.getShape(level, pos).toAabbs()) face(out, level, Direction.UP, b, lx, top - 1, lz, v & 255, light);
+                    for (AABB b : state.getShape(level, pos).toAabbs()) face(out, level, Direction.UP, b, lx, top - 1, lz, v & 255, light, top, FrostSurface.icy(state));
                 }
                 for (Direction dir : Direction.Plane.HORIZONTAL) {
                     int n = FrostField.value(x + dir.getStepX(), z + dir.getStepZ());
@@ -160,7 +234,7 @@ final class FrostOverlay {
                         air.set(x + dir.getStepX(), y, z + dir.getStepZ());
                         if (level.getBlockState(air).isSolidRender(level, air)) continue;
                         int light = LevelRenderer.getLightColor(level, air);
-                        for (AABB b : s.getShape(level, pos).toAabbs()) face(out, level, dir, b, lx, y, lz, n & 255, light);
+                        for (AABB b : s.getShape(level, pos).toAabbs()) face(out, level, dir, b, lx, y, lz, n & 255, light, top, FrostSurface.icy(s));
                     }
                 }
             }
@@ -176,7 +250,7 @@ final class FrostOverlay {
         VertexBuffer.unbind();
     }
 
-    private static void face(BufferBuilder out, ClientLevel level, Direction dir, AABB b, int x, int y, int z, int frost, int light) {
+    private static void face(BufferBuilder out, ClientLevel level, Direction dir, AABB b, int x, int y, int z, int frost, int light, int wallTop, boolean icy) {
         float x0 = (float) (x + b.minX), x1 = (float) (x + b.maxX);
         float y0 = (float) (y + b.minY), y1 = (float) (y + b.maxY);
         float z0 = (float) (z + b.minZ), z1 = (float) (z + b.maxZ);
@@ -193,8 +267,8 @@ final class FrostOverlay {
         if (q == null) return;
         for (float[] p : q) {
             out.addVertex(p[0], p[1], p[2])
-                .setColor(shade, shade, shade, frost)
-                .setUv(0f, 0f)
+                .setColor(shade, icy ? 255 : 0, shade, frost)
+                .setUv(wallTop, 0f)
                 .setLight(light)
                 .setNormal(dir.getStepX(), dir.getStepY(), dir.getStepZ());
         }

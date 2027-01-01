@@ -13,6 +13,11 @@ Perpetual winter: temperature, texel-level rime (иней) and snow, and a snow 
   loaded chunks get snow layers and short grass / ferns are removed. **This changes blocks in the saved world.**
 - Commands: `/frost temp`, `/frost set 0..1`, `/frost auto`, `/frost hud`. `-Dfaek_frost.perf=true` logs CPU cost.
 
+## Snow-logging
+
+Snow under and inside fences, walls, plants etc. is done by Snow! Real Magic! (with Kiwi); frost only asks it to fill
+blocks that snow reaches. Optional at runtime.
+
 ## Sodium
 
 Use Sodium **0.8.13** for NeoForge 1.21.1 with Sable 2.0.6 / Create Aeronautics 1.3.3. Older than 0.8.12-alpha.2 is

@@ -24,7 +24,7 @@ W=${MC_W:-1280}; H=${MC_H:-720}; RD=${MC_RD:-8}
 profile_mods() {
   case "$1" in
     rt) echo "";;
-    frost) echo "sodium-neoforge-0.8.13+mc1.21.1.jar create-1.21.1-6.0.10.jar sable-neoforge-1.21.1-2.0.6.jar create-aeronautics-bundled-1.21.1-1.3.3.jar";;
+    frost) echo "sodium-neoforge-0.8.13+mc1.21.1.jar create-1.21.1-6.0.10.jar sable-neoforge-1.21.1-2.0.6.jar create-aeronautics-bundled-1.21.1-1.3.3.jar Kiwi-1.21.1-NeoForge-15.8.9.jar SnowRealMagic-1.21.1-NeoForge-12.2.11.jar";;
     sodium) echo "sodium-neoforge-0.8.13+mc1.21.1.jar";;
     sable) echo "sable-neoforge-1.21.1-2.0.6.jar";;
     create) echo "create-1.21.1-6.0.10.jar";;

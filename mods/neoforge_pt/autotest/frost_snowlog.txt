@@ -1,0 +1,68 @@
+# s-0687: close-ups of snow under fences (frost overlay off, so only real blocks show), and the Create row in RT
+# snow-logging, ice on metal, Create blocks, a Sable (Aeronautics) ship
+worldn tx_frost_s0687
+waitsec 3
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd gamerule doWeatherCycle false
+cmd weather clear
+rt off
+dynres off
+gui off
+cmd tp @s 1000.5 253 996.5 0 30
+waitsec 12
+cmd fill 993 248 996 1020 248 1012 stone_bricks
+cmd fill 994 249 1009 1007 252 1009 deepslate_tiles
+cmd fill 995 249 1004 997 249 1004 oak_fence
+cmd fill 998 249 1004 999 249 1004 cobblestone_wall
+cmd setblock 1001 249 1004 stone_brick_stairs
+cmd setblock 1002 249 1004 stone_slab
+cmd setblock 1003 249 1004 iron_bars
+cmd setblock 1004 249 1005 iron_block
+cmd setblock 1005 249 1005 gold_block
+cmd setblock 1006 249 1005 copper_block
+cmd fill 995 249 1001 996 249 1001 grass_block
+cmd setblock 995 250 1001 poppy
+cmd setblock 998 249 1001 create:creative_motor[facing=up]
+cmd setblock 998 250 1001 create:shaft
+cmd setblock 998 251 1001 create:large_cogwheel
+cmd setblock 1000 249 1001 create:mechanical_press
+cmd setblock 1002 249 1001 create:andesite_casing
+cmd setblock 1004 249 1001 create:brass_casing
+cmd fill 1011 251 1001 1017 251 1007 spruce_planks
+cmd fill 1011 252 1007 1017 252 1007 oak_fence
+cmd setblock 1012 252 1002 iron_block
+cmd setblock 1014 252 1002 create:andesite_casing
+cmd fill 1016 252 1001 1016 254 1001 oak_log
+cmd fill 1016 254 1002 1016 254 1004 oak_planks
+cmd fill 1011 254 1004 1013 254 1006 dark_oak_planks
+cmd fill 1011 252 1006 1011 253 1006 oak_log
+cmd weather rain
+cmd gamerule randomTickSpeed 600
+waitsec 15
+cmd gamerule randomTickSpeed 3
+cmd weather clear
+waitsec 20
+cmd frost set 0
+waitsec 5
+cmd tp @s 999.5 250.3 1000.6 0 30
+waitsec 4
+shot a_fences
+cmd tp @s 996.0 250.6 1001.8 0 38
+waitsec 4
+shot b_fence_close
+rt on
+fx override on
+waitsec 12
+shot c_rt_fence_close
+cmd tp @s 999.5 250.3 1000.6 0 30
+waitsec 8
+shot d_rt_fences
+cmd tp @s 1000.5 252 995.5 0 28
+waitsec 8
+shot e_rt_create
+rt off
+waitsec 4
+shot f_raster_create
+quit

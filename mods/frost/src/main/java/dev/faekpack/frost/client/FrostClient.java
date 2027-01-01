@@ -46,6 +46,7 @@ public final class FrostClient {
         if (mc.level == null || mc.player == null || mc.isPaused()) return;
         long t0 = System.nanoTime();
         FrostField.tick(mc.level, mc.player.getBlockX(), mc.player.getBlockZ());
+        FrostShips.tick(mc.level, mc.player.getX(), mc.player.getY(), mc.player.getZ());
         FrostPerf.tick(System.nanoTime() - t0);
     }
 
