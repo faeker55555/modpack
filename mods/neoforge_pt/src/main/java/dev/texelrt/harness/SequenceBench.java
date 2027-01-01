@@ -63,6 +63,8 @@ public final class SequenceBench {
                     rt.sectionCount(), rt.triangleCount(), rt.entityTriangles(), rt.lightCount(), crc(img, w * h * 4),
                     rt.gpuMs[0], rt.gpuMs[1], rt.gpuMs[2], rt.gpuMs[3]);
                 rows.add(new double[]{wall, gpu, dt / 1e6});
+                // -Dseqbench.dumpFrames=12,340: scene dumps for tools/travcost (with -Dtexelrt.keepGeometry=true)
+                if (("," + System.getProperty("seqbench.dumpFrames", "") + ",").contains("," + i + ",")) rt.dumpScene(new File(out, "scene_" + i + ".bin").toPath(), p);
                 if (pngEvery > 0 && i % pngEvery == 0) png(img, w, h, new File(out, String.format("frame_%05d.png", i)));
             });
             if (n == 0) throw new IllegalStateException("the recording has no frames");

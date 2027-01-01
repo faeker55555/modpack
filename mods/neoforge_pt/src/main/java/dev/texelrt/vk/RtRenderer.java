@@ -83,6 +83,7 @@ public final class RtRenderer implements AutoCloseable {
         int[] lightMeta;    // tint, info per light
         int[] lpack;        // 16 ints per light: the camera-independent tail of a light-list record (e1,tint,e2,info,uv)
         int nLights;
+        byte[] dbgVerts;         // CPU copy of the triangles, only with -Dtexelrt.keepGeometry=true (dumpScene)
         float lcx, lcy, lcz, lrad, lmaxEA;   // light bounding sphere (section-local) + max emission*area: weight upper bound
     }
 
@@ -742,6 +743,7 @@ public final class RtRenderer implements AutoCloseable {
             s.blasAddr = vkGetAccelerationStructureDeviceAddressKHR(dev, ai);
         }
         s.lodLevel = lodPut;
+        if (KEEP_GEOMETRY) s.dbgVerts = copy(verts, tris * 3 * VERTEX_SIZE);
         if (lodPut >= 0) lodSections.put(key, s); else sections.put(key, s);
         if (pendingBytes > (96L << 20)) flushUploads();          // bulk loading without frames in between (world join, harness)
     }
@@ -849,6 +851,54 @@ public final class RtRenderer implements AutoCloseable {
     }
 
     /** Terrain LOD tile (s-0459): all triangles go into the cutout class so the ring test in candidateSolidX runs; vertices carry INFO_FLAT. */
+    // ------------------------------------------------------------------ debug: scene dump for the traversal-cost views (tools/travcost)
+    private static final boolean KEEP_GEOMETRY = Boolean.getBoolean("texelrt.keepGeometry");
+    private byte[] dbgAtlas, dbgEnt;
+    private int dbgAtlasW, dbgAtlasH;
+
+    private static byte[] copy(ByteBuffer b, int bytes) {
+        byte[] out = new byte[bytes];
+        ByteBuffer d = b.duplicate();
+        d.position(0).limit(bytes);
+        d.get(out);
+        return out;
+    }
+
+    /** Writes the geometry, light list, atlas and camera of the frame that was just rendered (needs -Dtexelrt.keepGeometry=true). */
+    public void dumpScene(java.nio.file.Path file, FrameParams p) throws java.io.IOException {
+        if (!KEEP_GEOMETRY) throw new IllegalStateException("start with -Dtexelrt.keepGeometry=true");
+        double[] cam = {p.camX, p.camY, p.camZ};
+        java.util.List<Section> list = new java.util.ArrayList<>();
+        double max2 = p.maxDistance > 0 ? (p.maxDistance + 16) * (p.maxDistance + 16) : Double.MAX_VALUE;
+        for (int pass = 0; pass < 2; pass++) for (Section s : (pass == 0 ? sections : lodSections).values()) {
+            double dx = s.ox + 8 - cam[0], dy = s.oy + 8 - cam[1], dz = s.oz + 8 - cam[2];
+            if (pass == 0 ? dx * dx + dy * dy + dz * dz > max2 : lodCulled(s, cam)) continue;
+            list.add(s);
+        }
+        try (java.nio.channels.FileChannel ch = java.nio.channels.FileChannel.open(file, java.nio.file.StandardOpenOption.CREATE,
+                java.nio.file.StandardOpenOption.WRITE, java.nio.file.StandardOpenOption.TRUNCATE_EXISTING)) {
+            ByteBuffer h = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN);
+            h.putInt(width).putInt(height);
+            for (float[] v : new float[][]{p.right, p.up, p.forward, p.lightDir}) h.putFloat(v[0]).putFloat(v[1]).putFloat(v[2]);
+            h.putFloat(p.tanHalfFovY).putInt(list.size()).putInt(entTris).putInt(lightCount).putInt(dbgAtlasW).putInt(dbgAtlasH).putFloat(animUvScale);
+            h.flip(); ch.write(h);
+            for (Section s : list) {
+                ByteBuffer q = ByteBuffer.allocate(28).order(ByteOrder.LITTLE_ENDIAN);
+                q.putFloat((float) (s.ox - cam[0])).putFloat((float) (s.oy - cam[1])).putFloat((float) (s.oz - cam[2]))
+                    .putInt(s.nOpaque).putInt(s.nCutout).putInt(s.lodLevel).putInt(0).flip();
+                ch.write(q);
+                ByteBuffer o = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN);
+                o.putInt(s.ox).putInt(s.oz).flip(); ch.write(o);
+                ch.write(ByteBuffer.wrap(s.dbgVerts));
+            }
+            if (entTris > 0) ch.write(ByteBuffer.wrap(dbgEnt, 0, entTris * 3 * VERTEX_SIZE));
+            ByteBuffer l = lightBuf.mapped.duplicate();
+            l.position(16).limit(16 + lightCount * 80);
+            ch.write(l);
+            ch.write(ByteBuffer.wrap(dbgAtlas));
+        }
+    }
+
     public void putLodTile(long key, int ox, int oy, int oz, ByteBuffer verts, int tris, int level) {
         if (rec != null) rec.putLodTile(key, ox, oy, oz, verts, tris, level);
         dropLodTile(key);
@@ -900,6 +950,7 @@ public final class RtRenderer implements AutoCloseable {
 
     /** Uploads the block texture atlas (RGBA8, row 0 = top, sRGB-encoded). Resets the animation table: static sprites only. */
     public void setAtlas(ByteBuffer rgba, int w, int h) {
+        if (KEEP_GEOMETRY) { dbgAtlas = copy(rgba, w * h * 4); dbgAtlasW = w; dbgAtlasH = h; }
         if (rec != null) rec.atlas(rgba, w, h);
         settle();
         animCount = 0;
@@ -925,6 +976,7 @@ public final class RtRenderer implements AutoCloseable {
      * camera-relative space. The BLAS is rebuilt inside the frame command buffer. {@code tris == 0} removes all entities.
      */
     public void setEntities(ByteBuffer verts, int tris) {
+        if (KEEP_GEOMETRY && tris > 0) dbgEnt = copy(verts, tris * 3 * VERTEX_SIZE);
         if (rec != null) rec.entities(verts, tris);
         settle();
         tris = Math.max(0, Math.min(ENTITY_MAX_TRIS, tris));

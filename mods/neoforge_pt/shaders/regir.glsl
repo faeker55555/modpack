@@ -13,7 +13,7 @@
 #define REGIR_MISK 8.0       // MIS: how much denser than the plain CDF the resampled light density is taken to be (both strategies use the same value)
 #endif
 #ifndef REGIR_ONESIDED
-#define REGIR_ONESIDED 1     // sign of cross(e1, e2) that is the front of an opaque emitter; 0 = two sided
+#define REGIR_ONESIDED 0     // 1 / -1: reject the back of opaque emitters by winding. OFF: winding is not reliable (harness lava lost 70% of its light with 1)
 #endif
 #ifndef REGIR_RR
 #define REGIR_RR 0.08      // faint winners (luminance below this) get a shadow ray only with probability c / REGIR_RR; 0 = always trace
