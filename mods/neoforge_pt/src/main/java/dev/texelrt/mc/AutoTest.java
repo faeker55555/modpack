@@ -431,6 +431,11 @@ public final class AutoTest {
                 TexelRtMod.controller().captureScene();
                 LOG.info("AUTOTEST capture requested");
             }
+            case "record" -> {   // record N: temporal capture of the next N frames; record stop
+                if (arg.trim().equals("stop")) TexelRtMod.controller().stopRecording();
+                else TexelRtMod.controller().toggleRecording(arg.trim().isEmpty() ? 600 : Integer.parseInt(arg.trim()));
+                LOG.info("AUTOTEST record {}", arg.trim());
+            }
             case "hud" -> { RtConfig.HUD_SHOW.set(arg.trim().equals("on")); LOG.info("AUTOTEST hud={}", RtConfig.HUD_SHOW.get()); }
             case "preset" -> {   // s-0533: apply a quality preset (0 Performance .. 3 Ultimate) and reset the cache
                 int p = Integer.parseInt(arg.trim());

@@ -29,7 +29,7 @@ import net.neoforged.neoforge.common.NeoForge;
 import org.lwjgl.glfw.GLFW;
 import org.slf4j.Logger;
 
-/** TexelRT client entry point. F9 toggles the path tracer, F10 cycles debug views, F7 captures the scene for the benchmark, F8 options. */
+/** TexelRT client entry point. F9 toggles the path tracer, F10 cycles debug views, F7 captures the scene for the benchmark, F6 records a temporal capture, F8 options. */
 @Mod(value = TexelRtMod.MODID, dist = Dist.CLIENT)
 public final class TexelRtMod {
     public static final String MODID = "texelrt";
@@ -42,6 +42,7 @@ public final class TexelRtMod {
     private final KeyMapping optionsKey = new KeyMapping("key.texelrt.options", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_F8, "key.categories.texelrt");
     private final KeyMapping resetCacheKey = new KeyMapping("key.texelrt.reset_cache", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_UNKNOWN, "key.categories.texelrt");
     private final KeyMapping captureKey = new KeyMapping("key.texelrt.capture", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_F7, "key.categories.texelrt");
+    private final KeyMapping recordKey = new KeyMapping("key.texelrt.record", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_F6, "key.categories.texelrt");
 
     public TexelRtMod(IEventBus modBus, ModContainer container) {
         instance = controller;
@@ -64,6 +65,7 @@ public final class TexelRtMod {
         e.register(optionsKey);
         e.register(resetCacheKey);
         e.register(captureKey);
+        e.register(recordKey);
     }
 
     /** Adds a TexelRT shortcut to the vanilla Video Settings screen. */
@@ -85,6 +87,7 @@ public final class TexelRtMod {
         while (debugKey.consumeClick()) controller.cycleDebug();
         while (resetCacheKey.consumeClick()) controller.resetCache();
         while (captureKey.consumeClick()) controller.captureScene();
+        while (recordKey.consumeClick()) controller.toggleRecording(600);
         while (optionsKey.consumeClick()) Minecraft.getInstance().setScreen(new TexelRtScreen(Minecraft.getInstance().screen));
         controller.prewarm();                  // s-0534: device + shaders start in the background as soon as the title screen is up
         controller.onClientTick();

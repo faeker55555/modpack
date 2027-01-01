@@ -149,6 +149,7 @@ public final class RtController {
     }
 
     public void reset() {
+        stopRecording();
         built.clear();
         todo.clear();
         rescan.clear();
@@ -732,6 +733,69 @@ private void queueNeighbours(long k) {
         }
     }
 
+    // ------------------------------------------------------------------ temporal capture (SceneRecording)
+    private static final long MAX_RECORD_BYTES = 4L << 30;
+    private dev.texelrt.scene.SceneRecording.Writer recording;
+    private int recordFrames;               // > 0: a recording starts with the next traced frame
+
+    /** Starts recording {@code frames} frames of everything the tracer receives, or stops the running recording. */
+    public void toggleRecording(int frames) {
+        if (recording != null || recordFrames > 0) {
+            stopRecording();
+            return;
+        }
+        if (failed || !enabled || Minecraft.getInstance().level == null) {
+            say("TexelRT: enable the path tracer (F9) in a world before recording");
+            return;
+        }
+        recordFrames = Math.max(1, frames);
+        entities.reset();                   // their textures are added, and so uploaded, again
+    }
+
+    /** Runs on the render thread before the frame: attach, then send again what the renderer already holds. */
+    private void beginRecording(Minecraft mc, ClientLevel level) {
+        int frames = recordFrames;
+        recordFrames = 0;
+        try {
+            String stamp = DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(ZoneOffset.UTC).format(Instant.now());
+            Path file = FMLPaths.GAMEDIR.get().resolve("texelrt").resolve("captures").resolve("sequence-" + stamp + ".rtseq");
+            recording = new dev.texelrt.scene.SceneRecording.Writer(file, frames, MAX_RECORD_BYTES);
+            renderer.setRecorder(recording);
+            renderer.resetCache();          // live and replay both start from a cold light cache
+            uploadAtlas(mc, false);         // atlas, animation table, labPBR
+            for (long k : new ArrayList<>(knownGpu)) {
+                SectionMesher.Result r = mesher.mesh(level, sx(k), sy(k), sz(k));
+                if (r == null || r.vertexCount() == 0) continue;
+                GeometryService.Meshed m = GeometryService.packLocally(0, sx(k), sy(k), sz(k), r.verts(), r.vertexCount());
+                renderer.putSection(k, sx(k) << 4, sy(k) << 4, sz(k) << 4, m.verts(), m.nOpaque(), m.nCutout());
+            }
+            if (terrainLod != null) terrainLod.clear();     // far tiles stream in again over the first frames
+            say("TexelRT: recording " + frames + " frames (press again to stop)");
+        } catch (Throwable t) {
+            dev.texelrt.TexelRtMod.LOG.error("TexelRT: could not start recording", t);
+            say("TexelRT: could not start recording: " + t.getMessage());
+            stopRecording();
+        }
+    }
+
+    /** Detaches the recorder and finishes the file on a background thread. */
+    public void stopRecording() {
+        recordFrames = 0;
+        dev.texelrt.scene.SceneRecording.Writer w = recording;
+        if (w == null) return;
+        recording = null;
+        if (renderer != null) renderer.setRecorder(null);
+        say("TexelRT: saving recording (" + w.frames() + " frames)");
+        new Thread(() -> {                  // not a daemon: the JVM waits for the file to be complete on quit
+            try {
+                w.close();
+                dev.texelrt.TexelRtMod.LOG.info("TexelRT: recording saved -> {} ({} frames, {} MB)", w.file(), w.frames(), Files.size(w.file()) >> 20);
+            } catch (Exception e) {
+                dev.texelrt.TexelRtMod.LOG.error("TexelRT: recording failed", e);
+            }
+        }, "texelrt-recording-close").start();
+    }
+
     /** One line for the options screen. */
     public String captureDescription() {
         return lastCapture.isEmpty()
@@ -804,6 +868,8 @@ private void queueNeighbours(long k) {
             }
             if (atlasDirty) uploadAtlas(mc);
             applySettings(mc);
+            if (recordFrames > 0) beginRecording(mc, level);
+            else if (recording != null && recording.full()) stopRecording();
             if (atlasWasDirty || pbrKey() != pbrBefore) p = frameParams(level, camera, partialTick);   // pbr flags changed in this frame
 
             double maxScale = RtConfig.RESOLUTION_SCALE.get();
@@ -1404,6 +1470,10 @@ private void queueNeighbours(long k) {
     }
 
     private void uploadAtlas(Minecraft mc) {
+        uploadAtlas(mc, true);
+    }
+
+    private void uploadAtlas(Minecraft mc, boolean remesh) {
         ByteBuffer b = readAtlasPixels(mc);
         if (b == null) return;
         try {
@@ -1422,6 +1492,7 @@ private void queueNeighbours(long k) {
         }
         atlasDirty = false;
         uploadPbr(mc);
+        if (!remesh) return;
         built.clear();               // UVs may have moved: rebuild every section
         forgetMeshing();
         todo.clear();
@@ -1441,6 +1512,7 @@ private void queueNeighbours(long k) {
         try {
             if (geom != null) geom.close();
             if (terrainLod != null) terrainLod.close();
+            stopRecording();
             if (renderer != null) renderer.close();
             if (ctx != null) ctx.close();
         } catch (Throwable ignored) {

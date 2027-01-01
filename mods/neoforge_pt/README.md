@@ -427,3 +427,23 @@ Renderer benchmark, 9 held-out chamber views, 640x360 (`bak_s0575/reconeval.sh`,
 
 So: a clear gain where texels only have their own history, a small one with radiance cells + adaptive paths, none while moving
 there, and it costs more. Experimental. The held-out views come from the same chamber session as the training data.
+
+## Temporal capture (benchmark on a moving, changing scene)
+
+F7 / `.rtcap` is one still frame. **F6** records the next 600 traced frames (press again to stop early) to
+`texelrt/captures/sequence-<UTC>.rtseq`: everything the renderer receives, in order (sections and LOD tiles as they
+change, entities and Flywheel geometry, atlases and labPBR maps, block-edit events, resolution) plus the full frame
+parameters of every frame (camera, sun, sky, fog, water, held light, frost). Autotest: `record 300`, `record stop`.
+
+Replay it without Minecraft:
+
+    HARNESS_MAIN=SequenceBench bash harness.sh OUTDIR FILE.rtseq [pngEvery] [warmFrames]
+    HARNESS_MAIN=SequenceBench bash harness.sh selftest OUTDIR STILL.rtcap
+
+Output: `sequence_bench.csv` (per-frame times, counts, image CRC), `summary.txt`, PNGs. The adaptive sampler's
+time budget is off during replay so every run does the same work (`-Dseqbench.keepBudget=true` keeps it).
+Images repeat up to GPU scheduling noise in the light cache (a few dozen pixels), so compare them by PSNR, not CRC.
+
+Limits: frames render at the recorded resolution; a recording starts from a cold light cache and far terrain
+streams in over its first frames; starting one stalls the game briefly; the format stores what the renderer takes,
+so a change to the vertex layout needs new recordings. Files hold game and resource-pack textures: do not publish them.

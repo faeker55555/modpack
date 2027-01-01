@@ -4,6 +4,7 @@
 # usage: ./harness.sh [width height frames outDir]           (Harness: synthetic GPU sanity checks)
 #        HARNESS_MAIN=CaptureBench ./harness.sh [width height outDir capture.rtcap]   (benchmark on a captured scene)
 #        HARNESS_MAIN=SceneBench   ./harness.sh [width height outDir presets]        (synthetic scene profiler)
+#        HARNESS_MAIN=SequenceBench ./harness.sh outDir capture.rtseq   (benchmark on a temporal capture)
 set -euo pipefail
 cd "$(dirname "$0")"
 LWJGL=3.3.3

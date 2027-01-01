@@ -251,6 +251,7 @@ public final class RtRenderer implements AutoCloseable {
      * mode 1: pass_upscale (texel-aware, see its header) produces an outW x outH image from the internal frame.
      */
     public void setOutput(int ow, int oh, int mode) {
+        if (rec != null) rec.output(ow, oh, mode);
         if (upPipeline == 0) mode = 0;
         upMode = mode;
         outW = ow;
@@ -430,8 +431,28 @@ public final class RtRenderer implements AutoCloseable {
     public int sectionCount() { return sections.size() + lodSections.size(); }
 
     /** Terrain LOD ring (blocks): level 0 starts at inner, level j ends at base * 2^j, nothing beyond max. Also goes into the UBO (evB[0..2].z). */
-    public void setLodRing(float inner, float base, float max) { lodInner = inner; lodBase = base; lodMax = max; }
+    private dev.texelrt.scene.SceneRecording.Writer rec;
+
+    /**
+     * Temporal capture: from now on every scene change and frame goes to {@code w} (null stops). The current sizes are
+     * written at once; atlases and geometry already uploaded are NOT, the caller re-sends them after attaching.
+     */
+    public void setRecorder(dev.texelrt.scene.SceneRecording.Writer w) {
+        rec = w;
+        if (w == null) return;
+        w.cacheBits(cacheBits);
+        w.resize(width, height);
+        w.output(outW, outH, upMode);
+        w.lodRing(lodInner, lodBase, lodMax);
+        w.lodMask(lodRealOx, lodRealOz, lodRealMinY, lodRealMaxY, lodRealMask);
+    }
+
+    public void setLodRing(float inner, float base, float max) {
+        if (rec != null) rec.lodRing(inner, base, max);
+        lodInner = inner; lodBase = base; lodMax = max;
+    }
     public void setLodRealMask(int ox, int oz, int minY, int maxY, int[] mask) {
+        if (rec != null) rec.lodMask(ox, oz, minY, maxY, mask);
         lodRealOx = ox; lodRealOz = oz; lodRealMinY = minY; lodRealMaxY = maxY;
         if (mask == null) java.util.Arrays.fill(lodRealMask, 0);
         else System.arraycopy(mask, 0, lodRealMask, 0, Math.min(mask.length, lodRealMask.length));
@@ -459,6 +480,7 @@ public final class RtRenderer implements AutoCloseable {
     public String deviceName() { return c.deviceName; }
 
     public void resize(int w, int h) {
+        if (rec != null) rec.resize(w, h);
         settle();
         if (w == width && h == height) return;
         // s-0363: the per-pixel targets are indexed linearly by the active size (view.z/w in the UBO), so any smaller frame fits the
@@ -489,7 +511,10 @@ public final class RtRenderer implements AutoCloseable {
     public int frameHeight() { return height; }
 
     /** Clears the world-space texel cache (all accumulated lighting) before the next frame. */
-    public void resetCache() { cacheCleared = false; }
+    public void resetCache() {
+        if (rec != null) rec.resetCache();
+        cacheCleared = false;
+    }
 
     // ------------------------------------------------------------------ edit invalidation (events sent by Java)
     // Ring of the last EV_RING block edit events in world space, mirrored camera-relative into the Frame UBO each frame. The cache stores
@@ -505,6 +530,7 @@ public final class RtRenderer implements AutoCloseable {
      * re-converges quickly. Takes effect in the next {@link #render}. Returns the new event number.
      */
     public int invalidate(double x, double y, double z, float radius, float hardRadius, float shadowLength) {
+        if (rec != null) rec.invalidate(x, y, z, radius, hardRadius, shadowLength);
         int slot = evCount & (EV_RING - 1);          // event id = evCount + 1, slot = (id - 1) & 31
         evPos[slot * 3] = x;
         evPos[slot * 3 + 1] = y;
@@ -542,6 +568,7 @@ public final class RtRenderer implements AutoCloseable {
 
     /** Re-allocates the cache with 2^bits entries (clamped to the supported range). The new cache starts empty. */
     public void setCacheBits(int bits) {
+        if (rec != null) rec.cacheBits(bits);
         if (bits == lastRequestedCacheBits) return;       // already asked for this size (it may have been reduced to fit the GPU)
         lastRequestedCacheBits = bits;
         bits = Math.max(MIN_CACHE_BITS, Math.min(maxCacheBits(), bits));
@@ -641,7 +668,10 @@ public final class RtRenderer implements AutoCloseable {
      * bytes, opaque triangles first. Builds the BLAS immediately (blocking).
      */
     public void putSection(long key, int ox, int oy, int oz, ByteBuffer verts, int nOpaque, int nCutout) {
-        if (lodPut < 0) removeSection(key);
+        if (lodPut < 0) {                  // an outer call, not the second half of putLodTile
+            if (rec != null) rec.putSection(key, ox, oy, oz, verts, nOpaque, nCutout);
+            dropSection(key);
+        }
         int tris = nOpaque + nCutout;
         if (tris == 0) return;
         if (PROMOTE_OPAQUE && alphaSat != null && nCutout > 0 && lodPut < 0) {
@@ -817,12 +847,18 @@ public final class RtRenderer implements AutoCloseable {
 
     /** Terrain LOD tile (s-0459): all triangles go into the cutout class so the ring test in candidateSolidX runs; vertices carry INFO_FLAT. */
     public void putLodTile(long key, int ox, int oy, int oz, ByteBuffer verts, int tris, int level) {
-        removeLodTile(key);
+        if (rec != null) rec.putLodTile(key, ox, oy, oz, verts, tris, level);
+        dropLodTile(key);
         lodPut = level;
         try { putSection(key, ox, oy, oz, verts, 0, tris); } finally { lodPut = -1; }
     }
 
     public void removeLodTile(long key) {
+        if (rec != null) rec.removeLodTile(key);
+        dropLodTile(key);
+    }
+
+    private void dropLodTile(long key) {
         Section s = lodSections.remove(key);
         if (s != null) bury(s);
     }
@@ -838,6 +874,11 @@ public final class RtRenderer implements AutoCloseable {
     }
 
     public void removeSection(long key) {
+        if (rec != null) rec.removeSection(key);
+        dropSection(key);
+    }
+
+    private void dropSection(long key) {
         Section s = sections.remove(key);
         if (s != null) bury(s);
     }
@@ -848,6 +889,7 @@ public final class RtRenderer implements AutoCloseable {
      * the original atlas inside the (taller) animated atlas. Call after setAtlas (setAtlas resets it to "no animation").
      */
     public void setAnimTable(int[] table, int count, float uvScale) {
+        if (rec != null) rec.animTable(table, count, uvScale);
         animCount = Math.max(0, Math.min(MAX_ANIMS, count));
         animUvScale = uvScale > 0f ? uvScale : 1f;
         for (int i = 0; i < MAX_ANIMS * 4; i++) animTable[i] = table != null && i < table.length ? table[i] : 0;
@@ -855,6 +897,7 @@ public final class RtRenderer implements AutoCloseable {
 
     /** Uploads the block texture atlas (RGBA8, row 0 = top, sRGB-encoded). Resets the animation table: static sprites only. */
     public void setAtlas(ByteBuffer rgba, int w, int h) {
+        if (rec != null) rec.atlas(rgba, w, h);
         settle();
         animCount = 0;
         animUvScale = 1f;
@@ -868,6 +911,7 @@ public final class RtRenderer implements AutoCloseable {
 
     /** Uploads the runtime entity texture atlas (RGBA8, row 0 = top). */
     public void setEntityAtlas(ByteBuffer rgba, int w, int h) {
+        if (rec != null) rec.entityAtlas(rgba, w, h);
         settle();
         uploadTexture(atlasE, rgba, w, h);
         updateDescriptors();
@@ -878,6 +922,7 @@ public final class RtRenderer implements AutoCloseable {
      * camera-relative space. The BLAS is rebuilt inside the frame command buffer. {@code tris == 0} removes all entities.
      */
     public void setEntities(ByteBuffer verts, int tris) {
+        if (rec != null) rec.entities(verts, tris);
         settle();
         tris = Math.max(0, Math.min(ENTITY_MAX_TRIS, tris));
         entTris = verts == null ? 0 : tris;
@@ -895,6 +940,7 @@ public final class RtRenderer implements AutoCloseable {
      * normal = (nx, ny, ao, height), specular = (smoothness, f0/metal, porosity/sss, emission).
      */
     public void setPbrAtlas(ByteBuffer normal, ByteBuffer specular, int w, int h) {
+        if (rec != null) rec.pbrAtlas(normal, specular, w, h);
         settle();
         uploadTexture(atlasN, normal, w, h);
         uploadTexture(atlasS, specular, w, h);
@@ -903,6 +949,7 @@ public final class RtRenderer implements AutoCloseable {
 
     /** Back to "no material data": flat normals, F0 4%, fully rough, no emission. */
     public void clearPbrAtlas() {
+        if (rec != null) rec.clearPbr();
         settle();
         uploadDefaultPbr();
         updateDescriptors();
@@ -989,6 +1036,7 @@ public final class RtRenderer implements AutoCloseable {
 
     /** Records and submits one frame without waiting; collect it with {@link #finishFrame}. {@code async} only changes how lastFrameNanos is reported. */
     public void submitFrame(FrameParams p, boolean async) {
+        if (rec != null) rec.frame(p);
         settle();
         pendingImage = false;
         long t0 = System.nanoTime();
@@ -1195,8 +1243,11 @@ public final class RtRenderer implements AutoCloseable {
      * of its neighbours. Bounce light asks for the colour of the sun only there (top bit of nCutout), so an ordinary forest pays nothing for it. Twice a second is enough: new
      * sections start marked, and the sun moves 0.3 degrees a second.
      */
+    /** Deterministic replay: periodic work is timed by the frame counter instead of the clock. */
+    public boolean fixedTimestep;
+
     private void markTinted(FrameParams p) {
-        long now = System.nanoTime();
+        long now = fixedTimestep ? frameIndex * 16_666_667L : System.nanoTime();     // replay: frame-counted, so runs agree
         if (!p.sunFilter || now - tintNs < 500_000_000L) return;
         tintNs = now;
         HashSet<Long> near = new HashSet<>();
