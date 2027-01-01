@@ -500,7 +500,10 @@ public final class FlywheelCapture {
 
                     int cr = 255, cg = 255, cb = 255, ca = 255, il = 0;
                     if (en.inst instanceof ColoredLitInstance cl) {
-                        cr = cl.red & 255; cg = cl.green & 255; cb = cl.blue & 255; ca = cl.alpha & 255; il = cl.light;
+                        il = cl.light;
+                        if (mode != 2) {            // Create's scrolling shaders ignore the instance colour (belts carry a per-network one)
+                            cr = cl.red & 255; cg = cl.green & 255; cb = cl.blue & 255; ca = cl.alpha & 255;
+                        }
                     }
                     if (il == 0) {
                         mp.set(Mth.floor(wx), Mth.floor(wy), Mth.floor(wz));
