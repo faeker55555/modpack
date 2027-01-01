@@ -47,19 +47,21 @@ public final class SequenceBench {
         try (VulkanContext ctx = VulkanContext.create(false);
              RtRenderer rt = new RtRenderer(ctx, 64, 64);
              PrintWriter csv = new PrintWriter(new File(out, "sequence_bench.csv"))) {
-            csv.println("frame,recorded_dt_ms,wall_ms,gpu_ms,width,height,sections,triangles,entity_tris,lights,image_crc");
+            csv.println("frame,recorded_dt_ms,wall_ms,gpu_ms,width,height,sections,triangles,entity_tris,lights,image_crc,as_ms,primary_ms,trace_ms,resolve_ms");
             long[] triangles = new long[1];
             rt.fixedTimestep = true;
             int n = SceneRecording.replay(Path.of(args[1]), rt, (i, dt, p) -> {
                 if (!keepBudget) p.adaptiveBudgetMs = 0f;
+                override(p, System.getProperty("seqbench.set", ""));
                 long t0 = System.nanoTime();
                 ByteBuffer img = rt.render(p);
                 double wall = (System.nanoTime() - t0) / 1e6;
                 double gpu = rt.gpuMs[rt.gpuMs.length - 1];
                 int w = rt.finishedWidth(), h = rt.finishedHeight();
                 triangles[0] = Math.max(triangles[0], rt.triangleCount());
-                csv.printf(Locale.ROOT, "%d,%.3f,%.3f,%.3f,%d,%d,%d,%d,%d,%d,%08x%n", i, dt / 1e6, wall, gpu, w, h,
-                    rt.sectionCount(), rt.triangleCount(), rt.entityTriangles(), rt.lightCount(), crc(img, w * h * 4));
+                csv.printf(Locale.ROOT, "%d,%.3f,%.3f,%.3f,%d,%d,%d,%d,%d,%d,%08x,%.3f,%.3f,%.3f,%.3f%n", i, dt / 1e6, wall, gpu, w, h,
+                    rt.sectionCount(), rt.triangleCount(), rt.entityTriangles(), rt.lightCount(), crc(img, w * h * 4),
+                    rt.gpuMs[0], rt.gpuMs[1], rt.gpuMs[2], rt.gpuMs[3]);
                 rows.add(new double[]{wall, gpu, dt / 1e6});
                 if (pngEvery > 0 && i % pngEvery == 0) png(img, w, h, new File(out, String.format("frame_%05d.png", i)));
             });
@@ -72,6 +74,23 @@ public final class SequenceBench {
             try (PrintWriter sum = new PrintWriter(new File(out, "summary.txt"))) { sum.print(s); }
         }
         System.exit(0);
+    }
+
+    /** A/B switch: {@code -Dseqbench.set=pathsPerTexel=2,radianceCells=false} overrides recorded {@link FrameParams} fields. */
+    private static void override(FrameParams p, String spec) {
+        if (spec.isEmpty()) return;
+        try {
+            for (String kv : spec.split(",")) {
+                String[] a = kv.split("=");
+                var f = FrameParams.class.getField(a[0]);
+                if (f.getType() == int.class) f.setInt(p, Integer.parseInt(a[1]));
+                else if (f.getType() == float.class) f.setFloat(p, Float.parseFloat(a[1]));
+                else if (f.getType() == boolean.class) f.setBoolean(p, Boolean.parseBoolean(a[1]));
+                else throw new IllegalArgumentException("cannot override " + a[0]);
+            }
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalArgumentException("seqbench.set: " + spec, e);
+        }
     }
 
     private static String stats(String name, List<double[]> rows, int col) {
