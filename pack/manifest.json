@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "packId": "faekpack",
   "packName": "FaekPack (Create + Aeronautics + TexelRT)",
-  "packVersion": "0.1.6",
+  "packVersion": "0.1.7",
   "minecraft": "1.21.1",
   "neoforge": "21.1.268",
   "profiles": {
@@ -16,9 +16,9 @@
       "name": "TexelRT (neoforge_pt)",
       "kind": "mod",
       "targetPath": "mods/texelrt-0.1.0.jar",
-      "url": "https://github.com/faeker55555/modpack/releases/download/v0.1.6/texelrt-0.1.0-700fa0c.jar",
-      "sha256": "5ed49a9edf6f3ac7996c93c2bf3c830a87e43a7bd3efd11b68afdb86b218ecd6",
-      "size": 7455946,
+      "url": "https://github.com/faeker55555/modpack/releases/download/v0.1.7/texelrt-0.1.0-e3fb373.jar",
+      "sha256": "dd010f84ddbcbc981e28e706e7881e3bf547768598827e19e4c1db877b62ddaa",
+      "size": 8977446,
       "side": "client",
       "profiles": [
         "minimal",
@@ -202,6 +202,86 @@
         "full"
       ],
       "overwrite": false,
+      "optional": true
+    },
+    {
+      "id": "faek-frost",
+      "name": "FaekPack Frost",
+      "kind": "mod",
+      "targetPath": "mods/faek-frost-0.1.0.jar",
+      "url": "https://github.com/faeker55555/modpack/releases/download/v0.1.7/faek-frost-0.1.0-e3fb373.jar",
+      "sha256": "c1398df702e5271b790edfc49dc0e1efc5f2f03f9d113b44e97da05c84d1c11a",
+      "size": 42822,
+      "side": "both",
+      "profiles": [
+        "default",
+        "full"
+      ],
+      "overwrite": true,
+      "optional": false
+    },
+    {
+      "id": "sodium",
+      "name": "Sodium",
+      "kind": "mod",
+      "targetPath": "mods/sodium-neoforge-0.8.13+mc1.21.1.jar",
+      "url": "https://cdn.modrinth.com/data/AANobbMI/versions/uMOpc5uV/sodium-neoforge-0.8.13%2Bmc1.21.1.jar",
+      "sha512": "4f537696af95411e9daf15795fb5fcbc49913d488a96fa912fa8f1d7db408710995e8a1461190f3cd0f8217bf9e35e9539176592428ed587ca2d7aa84450a390",
+      "size": 1292934,
+      "side": "client",
+      "profiles": [
+        "default",
+        "full"
+      ],
+      "overwrite": true,
+      "optional": false
+    },
+    {
+      "id": "kiwi",
+      "name": "Kiwi",
+      "kind": "mod",
+      "targetPath": "mods/Kiwi-1.21.1-NeoForge-15.8.9.jar",
+      "url": "https://cdn.modrinth.com/data/ufdDoWPd/versions/YOY80nwg/Kiwi-1.21.1-NeoForge-15.8.9.jar",
+      "sha512": "b1be3f9721cf58bd72e10c17a616fe2db3d4cac7c32b86830a32fc1fc10815516f2f3e0e3f4e1dfd94ea71bebce485137af9a64777678172bcf88dd24a4ab2f9",
+      "size": 1540731,
+      "side": "both",
+      "profiles": [
+        "default",
+        "full"
+      ],
+      "overwrite": true,
+      "optional": false
+    },
+    {
+      "id": "snow-real-magic",
+      "name": "Snow! Real Magic!",
+      "kind": "mod",
+      "targetPath": "mods/SnowRealMagic-1.21.1-NeoForge-12.2.11.jar",
+      "url": "https://cdn.modrinth.com/data/iJNje1E8/versions/fPiIkYkt/SnowRealMagic-1.21.1-NeoForge-12.2.11.jar",
+      "sha512": "8522d2186b04e407fa367e41f0a854f6a0a6e56a2783b34368a69f4ee63d887f4061fb94c642c0723b2d81652ea5c9fa5544979aa881d4b266701ef22019772f",
+      "size": 3916002,
+      "side": "both",
+      "profiles": [
+        "default",
+        "full"
+      ],
+      "overwrite": true,
+      "optional": false
+    },
+    {
+      "id": "create-pbr",
+      "name": "Create-PBR (labPBR for Create)",
+      "kind": "resourcepack",
+      "targetPath": "resourcepacks/Create-LabPBR-v12.zip",
+      "url": "https://cdn.modrinth.com/data/CFeoJnHX/versions/z4DFwE0n/Create-LabPBR-v12.zip",
+      "sha512": "ad690590ba7b517ac1ef4467bf93fcd0d766c127e2773ee80eaae4bf91c174f87ca0595b6188800365922aab490b138a8c27a7c37bc4a21b57ed32c3afe2c3ca",
+      "size": 2700248,
+      "side": "client",
+      "profiles": [
+        "default",
+        "full"
+      ],
+      "overwrite": true,
       "optional": true
     }
   ]
