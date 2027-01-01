@@ -37,6 +37,7 @@ This is the live coordination board for humans and AI sessions working on `faekp
 | `T-020` | HIGH | `DONE` | `s-0644`, `s-0645` (`gemini`) | In-game FaekPack Issue Catcher in `mods/bootstrapper/companion` (`F6` screenshot, `F12` PBO+ffmpeg MP4 record, Pause `Report Issue...`, `/faekpack issue`, direct GitHub Issues + `issue-media` upload) | `scripts/build_all.sh` (`PackSyncerTest` + companion jar packaging) passes, `faekpack-bootstrapper-0.1.0.jar` published in `v0.1.2` |
 | `T-021` | HIGH | `DONE` | `s-0656` (`claude-sonnet-5-6`) | TexelRT issue #1: with refraction on, share everything behind a water surface per water texel | Water views faster; glass box ~3 ms slower (open) |
 | `T-022` | HIGH | `DONE` | `s-0665` (`claude-sonnet-5-6`) | TexelRT: vanilla-look water surface is lit by path-traced light, sun shadows and held lights (`pass_resolve.comp`) | Half-roofed pool shows a sharp shadow on the water; `./gradlew build` passes; released as v0.1.4 |
+| `T-023` | HIGH | `DONE` (branch `s0686-frost`, not released) | `s-0686` (`claude-sonnet-5-6`) | `mods/frost`: temperature, texel rime/snow in raster and TexelRT, snow world; Sodium 0.8.13 verified with TexelRT (covers parts of `T-010`..`T-012`) | `mcrun.sh test frost autotest/frost_stage.txt` screenshots; not yet: CI/manifest, Create reactions, player cold |
 
 ---
 

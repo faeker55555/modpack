@@ -1,0 +1,42 @@
+# s-0686: frost close-up: dark blocks, a roof, torches; raster (Sodium) and TexelRT from the same spots
+worldn tx_frost_s0686b
+waitsec 3
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd gamerule doWeatherCycle false
+cmd weather clear
+rt off
+dynres off
+gui off
+cmd tp @s 1000.5 253 996.5 0 30
+waitsec 15
+cmd fill 993 248 998 1008 248 1012 stone_bricks
+cmd fill 994 249 1009 1007 252 1009 deepslate_tiles
+cmd fill 996 249 1004 997 249 1005 dark_oak_planks
+cmd fill 999 249 1004 999 249 1005 copper_block
+cmd fill 1002 249 1004 1002 249 1005 oak_leaves[persistent=true]
+cmd fill 1004 252 1002 1007 252 1008 spruce_planks
+cmd setblock 1004 249 1002 oak_fence
+waitsec 15
+shot a_raster
+cmd tp @s 998.5 250.2 1001.0 -20 32
+waitsec 5
+shot b_raster_close
+rt on
+waitsec 12
+shot c_rt_close
+cmd tp @s 1000.5 253 996.5 0 30
+waitsec 10
+shot d_rt
+fx override on
+waitsec 8
+shot e_rt_override
+cmd setblock 995 249 1002 torch
+cmd setblock 1001 249 1007 campfire
+waitsec 25
+shot f_rt_torch
+rt off
+waitsec 6
+shot g_raster_torch
+quit

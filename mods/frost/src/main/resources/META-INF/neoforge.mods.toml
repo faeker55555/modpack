@@ -1,0 +1,29 @@
+modLoader = "javafml"
+loaderVersion = "[1,)"
+license = "Apache-2.0"
+
+[[mods]]
+modId = "faek_frost"
+version = "0.1.0"
+displayName = "FaekPack Frost"
+description = '''
+Perpetual-winter temperature and texel-level rime and snow over blocks. Draws over vanilla or Sodium terrain;
+TexelRT reads the same frost field for the path traced view.
+'''
+
+[[dependencies.faek_frost]]
+modId = "neoforge"
+type = "required"
+versionRange = "[21.1.0,)"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.faek_frost]]
+modId = "minecraft"
+type = "required"
+versionRange = "[1.21.1]"
+ordering = "NONE"
+side = "BOTH"
+
+[[mixins]]
+config = "faek_frost.mixins.json"

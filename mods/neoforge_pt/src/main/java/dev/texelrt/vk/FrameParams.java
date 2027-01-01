@@ -44,6 +44,10 @@ public final class FrameParams {
     public float causticStrength = 0.3f;
     /** s-0544: strength of the texel-level glitter on snow (0 = off, 1 = default, 2 = very sparkly). */
     public float snowSparkle = 1.0f;
+    /** s-0686: faek_frost column data (null = mod absent), its change counter and the amount beyond the window. */
+    public int[] frost;
+    public int frostVersion;
+    public float frostFar;
     public int pathsPerTexel = 2;
     /** TexelAS adaptive sampling: per-texel paths from convergence state (pathsPerTexel then only scales the history capacity, history x pathsPerTexel paths). */
     public boolean adaptive = true;

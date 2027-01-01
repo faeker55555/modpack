@@ -57,7 +57,7 @@ public final class RtRenderer implements AutoCloseable {
     private final int[] animTable = new int[MAX_ANIMS * 4];
     private int animCount = 0;
     private float animUvScale = 1f;
-    private static final int UBO_SIZE = 208 + 16 + EV_RING * 32 + 32 + 32 + 16 + MAX_ANIMS * 16 + 48 + 16 + 512 + 16 + 256 + 128;   // + lodOrigin + lodMask[32]
+    private static final int UBO_SIZE = 208 + 16 + EV_RING * 32 + 32 + 32 + 16 + MAX_ANIMS * 16 + 48 + 16 + 512 + 16 + 256 + 128 + 16;   // + lodOrigin + lodMask[32] + frost
     /** Volumetric fog cell cache: 2^19 cells of 32 bytes (mirrors FOG_MASK in common.glsl). */
     private static final long FOG_BYTES = (1L << 19) * 32L;
     /**
@@ -1605,6 +1605,11 @@ public final class RtRenderer implements AutoCloseable {
         for (int i = 0; i < 32; i++) b.putFloat(p.itemPos[i]);
         for (int i = 0; i < 32; i++) b.putFloat(p.itemColor[i]);
         for (int i = 0; i < 32; i++) b.putFloat(p.hazeEnd[i]);
+        if (p.frost != null && p.frostVersion != frostSeen) {
+            frostBuf.mapped.asIntBuffer().put(p.frost);
+            frostSeen = p.frostVersion;
+        }
+        b.putLong(frostBuf.address).putInt(p.frost != null ? 1 : 0).putFloat(p.frostFar);
         b.clear();
     }
 
@@ -1752,7 +1757,11 @@ public final class RtRenderer implements AutoCloseable {
 
     // ------------------------------------------------------------------ pipelines / descriptors / targets
 
+    private GpuBuffer frostBuf;
+    private int frostSeen = -1;
+
     private void createStaticBuffers() {
+        frostBuf = GpuBuffer.create(c, 65536 * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT, GpuBuffer.HOST_VRAM, GpuBuffer.HOST);
         ubo = GpuBuffer.create(c, UBO_SIZE, VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT, GpuBuffer.HOST_VRAM, GpuBuffer.HOST);
         sectionBuf = GpuBuffer.create(c, (long) (MAX_SECTIONS + MAX_LOD + 1) * SECTION_INFO_SIZE, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, GpuBuffer.HOST_VRAM, GpuBuffer.HOST);
         lightBuf = GpuBuffer.create(c, 16L + (long) MAX_LIGHTS * 80L, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, GpuBuffer.HOST_VRAM, GpuBuffer.HOST);
@@ -2101,7 +2110,7 @@ public final class RtRenderer implements AutoCloseable {
         pool.close();
         vkDestroyAccelerationStructureKHR(dev, tlas, null);
         vkDestroyAccelerationStructureKHR(dev, entBlas, null);
-        for (GpuBuffer b : new GpuBuffer[]{entVerts, entBlasBuf, lightBuf, ubo, sectionBuf, instanceBuf, tlasBuf, tlasScratch, gbuf, winBuf, statBuf, cacheBuf, rsvBuf, fogBuf, cellBuf, filtBuf, skyBuf, froxBuf, mirrorBuf, outBuf, readback, staging, scratch}) {
+        for (GpuBuffer b : new GpuBuffer[]{entVerts, entBlasBuf, lightBuf, ubo, sectionBuf, instanceBuf, tlasBuf, tlasScratch, gbuf, winBuf, statBuf, frostBuf, cacheBuf, rsvBuf, fogBuf, cellBuf, filtBuf, skyBuf, froxBuf, mirrorBuf, outBuf, readback, staging, scratch}) {
             if (b != null) b.close();
         }
         for (long p : pipelines) vkDestroyPipeline(dev, p, null);

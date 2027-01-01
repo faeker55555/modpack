@@ -1,0 +1,32 @@
+# s-0686: snow world + faek_frost with Sodium, Create and Sable; raster vs TexelRT full override
+worldn tx_frost_s0686b
+waitsec 3
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd gamerule doWeatherCycle false
+cmd weather clear
+rt off
+dynres off
+gui off
+fx override off
+vista plains 40 20
+waitsec 20
+shot a_raster
+cmd setblock ^ ^-1 ^3 minecraft:torch
+cmd fill ^2 ^-2 ^4 ^3 ^0 ^4 minecraft:stone_bricks
+waitsec 10
+shot b_raster_blocks
+rt on
+waitsec 15
+shot c_rt
+fx override on
+waitsec 10
+shot d_rt_override
+cmd tp @s ~ ~12 ~ ~ 45
+waitsec 10
+shot e_rt_above
+rt off
+waitsec 6
+shot f_raster_above
+quit

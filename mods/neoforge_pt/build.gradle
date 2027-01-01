@@ -58,11 +58,12 @@ def shaderTasks = ['primary', 'compact', 'trace', 'cells', 'recon', 'reconnet', 
     tasks.register("shader_${name}", Exec) {
         def outFile = shaderOut.get().file("texelrt/shaders/pass_${name}.spv").asFile
         inputs.dir('shaders')
+        inputs.dir('../frost/src/main/resources/assets/faek_frost/shaders/include')
         outputs.file(outFile)
         doFirst { outFile.parentFile.mkdirs() }
         // pass_transl is pass_resolve.comp built as the water / glass texel pass
         def src = name == 'transl' ? ['-DTRANSL_PASS', 'shaders/pass_resolve.comp'] : ["shaders/pass_${name}.comp"]
-        commandLine(['glslc', '--target-env=vulkan1.2', '-O', '-I', 'shaders'] + src*.toString() + ['-o', outFile.absolutePath])
+        commandLine(['glslc', '--target-env=vulkan1.2', '-O', '-I', 'shaders', '-I', '../frost/src/main/resources/assets/faek_frost/shaders/include'] + src*.toString() + ['-o', outFile.absolutePath])
     }
 }
 

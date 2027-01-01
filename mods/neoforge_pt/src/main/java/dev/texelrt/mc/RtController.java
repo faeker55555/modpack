@@ -1165,6 +1165,7 @@ private void queueNeighbours(long k) {
         p.caustics = sky && RtConfig.CAUSTICS.get();
         p.causticStrength = RtConfig.CAUSTIC_STRENGTH.get().floatValue();
         p.snowSparkle = RtConfig.SNOW_SPARKLE.get().floatValue();
+        FrostCompat.fill(p);
         p.wetness = wetness(level, pos, rain);
         return p;
     }

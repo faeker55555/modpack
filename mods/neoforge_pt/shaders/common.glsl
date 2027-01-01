@@ -70,6 +70,8 @@ layout(set = 0, binding = 5, std430) writeonly buffer OutBuf { uint outPix[]; };
 // s-0361: dense list of the pixels that trace this frame (filled by pass_compact). Words 0..2 = indirect dispatch (groups of 64, 1, 1), 3 = count.
 // s-0534: words 4..7: meterSum / meterN = log-luminance sum and weight of the resolved frame (auto exposure), read back by the CPU.
 layout(set = 0, binding = 13, std430) buffer WinBuf { uint winGroups; uint winOne0; uint winOne1; uint winCount; uint meterSum; uint meterN; uint meterLin; uint winWant; uint winList[]; };   // winWant (s-0535): paths all winners ask for this frame, in 1/16
+// s-0686: faek_frost columns (top+2048) << 8 | frost, see FrostApi
+layout(buffer_reference, std430, buffer_reference_align = 4) readonly buffer FrostBuf { uint c[]; };
 layout(set = 0, binding = 6, std140) uniform Frame {
     vec4 camRight;
     vec4 camUp;
@@ -102,6 +104,7 @@ layout(set = 0, binding = 6, std140) uniform Frame {
     vec4 ilP[8];      // dropped glowing items: xyz camera-relative position, w reach
     vec4 ilC[8];      // rgb colour x strength, same scale as hl1
     vec4 hz[8];       // s-0666: per compass direction (32 sectors, angle atan(z, x)) the distance where the loaded terrain ends
+    uint64_t frostAddr; uint frostOn; float frostFar;   // s-0686: rime / snow (faek_frost); frostFar = typical amount beyond the window
 };
 // s-0368: the atlas texture is the original block atlas in its top part plus every frame of every animated sprite below it.
 // `animId` (the vertex `pad` field, 0 = static) selects the frame at the current time (f1.w); frames come in mcmeta order.
@@ -861,6 +864,32 @@ vec4 lodInterp(Pix g, vec4 own) {
     return sum / wsum;
 }
 
+#include "frost_pattern.glsl"
+
+// s-0686: texel rime / snow at a hit: sRGB colour + coverage. Same pattern and exposure rule as the faek_frost raster overlay.
+vec4 frostAt(Hit h) {
+    if (frostOn == 0u || (h.info & (INFO_ENTATLAS | INFO_ENTITY | INFO_WATER | INFO_GLASS)) != 0u) return vec4(0.0);
+    vec3 an = abs(h.n);
+    if (max(an.x, max(an.y, an.z)) < 0.99) return vec4(0.0);
+    vec3 n = round(h.n);
+    ivec3 so = ivec3(sec[h.s].ox, sec[h.s].oy, sec[h.s].oz);
+    ivec3 col = so + ivec3(floor(h.lp + n * 0.01));       // the air column in front of the face
+    ivec2 rel = col.xz - ivec2(int(u2.z), int(u2.w));
+    bool inside = abs(rel.x) <= 126 && abs(rel.y) <= 126;
+    float f = n.y > 0.5 ? frostFar : 0.0;
+    if (inside) {
+        uint v = FrostBuf(frostAddr).c[uint(col.x & 255) | (uint(col.z & 255) << 8)];
+        if (v == 0u) return vec4(0.0);
+        float top = float(int(v >> 8u) - 2048);           // first air y above the column's surface
+        float y = float(so.y) + h.lp.y;
+        if (y < top - (n.y > 0.5 ? 0.995 : 0.005)) return vec4(0.0);      // under a roof / overhang
+        f = float(v & 255u) * (1.0 / 255.0);
+    }
+    // flat far terrain has no texels to speak of: plain coverage
+    if ((h.info & INFO_FLAT) != 0u) return vec4(0.91, 0.94, 0.98, n.y > 0.5 ? clamp((f - 0.2) * 1.3, 0.0, 1.0) : 0.0);
+    return faekFrost(so * 16 + ivec3(floor((h.lp - n * 0.01) * 16.0)), n, f);
+}
+
 void surfaceOf(Hit h, out vec3 alb, out float emis) {
     vec3 tex = (h.info & INFO_FLAT) != 0u ? vec3(1.0) : ((h.info & INFO_ENTATLAS) != 0u ? textureLod(atlasE, h.uv, 0.0) : atlasTex(h.uv, h.anim, 0.0)).rgb;
     vec3 tint = vec3(float((h.tint >> 16) & 255u), float((h.tint >> 8) & 255u), float(h.tint & 255u)) * (1.0 / 255.0);
@@ -880,6 +909,10 @@ void surfaceOf(Hit h, out vec3 alb, out float emis) {
         // INFO_EMAP (s-0375): the sprite has an emission map, so only its texels emit; the block light level is just the fallback
         if ((h.info & INFO_EMAP) != 0u) emis = e < 254.5 ? e / 254.0 : 0.0;
         else if (e < 254.5) emis = max(emis, e / 254.0);
+    }
+    if (emis <= 0.0) {
+        vec4 fr = frostAt(h);
+        if (fr.a > 0.0) alb = mix(alb, pow(fr.rgb, vec3(2.2)), fr.a);
     }
 }
 
@@ -935,6 +968,12 @@ Material decodePbr(Hit h, vec3 alb) {
         m.ns = normalize(h.tn * xy.x + h.bn * xy.y + h.n * z);
     }
     m.ao = mix(1.0, nt.b, f1.y);
+    if (frostAt(h).a > 0.5) {            // s-0686: covered texels are rough dielectric, not the block underneath
+        m.metal = false;
+        m.f0 = vec3(0.04);
+        m.alpha = max(m.alpha, 0.45);
+        m.ns = h.n;
+    }
     return m;
 }
 

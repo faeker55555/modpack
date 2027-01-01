@@ -1,0 +1,75 @@
+package dev.faekpack.frost;
+
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import java.util.Map;
+import java.util.WeakHashMap;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.biome.Biome;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.levelgen.Heightmap;
+import net.neoforged.neoforge.common.ModConfigSpec;
+import net.neoforged.neoforge.event.tick.ServerTickEvent;
+
+/**
+ * "Make the entire world snow": every biome precipitates snow (BiomeMixin), and chunks around players that were
+ * generated before, or without, the snow get their snow cover and ice. This changes blocks in the saved world.
+ */
+public final class WorldSnow {
+    private WorldSnow() {}
+
+    private static final ModConfigSpec.Builder BUILDER = new ModConfigSpec.Builder();
+    private static final ModConfigSpec.BooleanValue ENABLED = BUILDER
+        .comment("Snow in every biome: snowfall, frozen water and snow cover (places blocks in the world).")
+        .define("wholeWorldSnow", true);
+    static final ModConfigSpec SPEC = BUILDER.build();
+
+    private static final int RADIUS = 8, CHUNKS_PER_TICK = 4;
+    private static final Map<ServerLevel, LongOpenHashSet> DONE = new WeakHashMap<>();
+
+    public static boolean enabled() {
+        return SPEC.isLoaded() && ENABLED.get();
+    }
+
+    static void tick(ServerTickEvent.Post event) {
+        if (!enabled()) return;
+        for (ServerPlayer player : event.getServer().getPlayerList().getPlayers()) {
+            ServerLevel level = player.serverLevel();
+            if (!level.dimensionType().hasSkyLight() || level.dimensionType().ultraWarm()) continue;
+            LongOpenHashSet done = DONE.computeIfAbsent(level, l -> new LongOpenHashSet());
+            ChunkPos at = player.chunkPosition();
+            int budget = CHUNKS_PER_TICK;
+            for (int d = 0; d <= RADIUS && budget > 0; d++) {
+                for (int dx = -d; dx <= d && budget > 0; dx++) {
+                    for (int dz = -d; dz <= d && budget > 0; dz++) {
+                        if (Math.max(Math.abs(dx), Math.abs(dz)) != d) continue;
+                        int cx = at.x + dx, cz = at.z + dz;
+                        long key = ChunkPos.asLong(cx, cz);
+                        if (done.contains(key) || level.getChunkSource().getChunkNow(cx, cz) == null) continue;
+                        cover(level, cx << 4, cz << 4);
+                        done.add(key);
+                        budget--;
+                    }
+                }
+            }
+        }
+    }
+
+    private static void cover(ServerLevel level, int x0, int z0) {
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
+        for (int i = 0; i < 256; i++) {
+            pos.set(x0 + (i & 15), 0, z0 + (i >> 4));
+            BlockPos top = level.getHeightmapPos(Heightmap.Types.MOTION_BLOCKING, pos);
+            BlockPos below = top.below();
+            Biome biome = level.getBiome(top).value();
+            if (biome.shouldFreeze(level, below, false)) level.setBlock(below, Blocks.ICE.defaultBlockState(), 2);
+            // grass tufts would leave bare holes in the cover
+            BlockState there = level.getBlockState(top);
+            if (there.is(Blocks.SHORT_GRASS) || there.is(Blocks.FERN)) level.setBlock(top, Blocks.AIR.defaultBlockState(), 2);
+            if (biome.shouldSnow(level, top)) level.setBlock(top, Blocks.SNOW.defaultBlockState(), 2);
+        }
+    }
+}
