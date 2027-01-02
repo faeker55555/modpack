@@ -430,7 +430,7 @@ there, and it costs more. Experimental. The held-out views come from the same ch
 
 ## Temporal capture (benchmark on a moving, changing scene)
 
-F7 / `.rtcap` is one still frame. **F6** records the next 600 traced frames (press again to stop early) to
+F7 / `.rtcap` is one still frame. **F4** records the next 600 traced frames (press again to stop early) to
 `texelrt/captures/sequence-<UTC>.rtseq`: everything the renderer receives, in order (sections and LOD tiles as they
 change, entities and Flywheel geometry, atlases and labPBR maps, block-edit events, resolution) plus the full frame
 parameters of every frame (camera, sun, sky, fog, water, held light, frost). Autotest: `record 300`, `record stop`.
