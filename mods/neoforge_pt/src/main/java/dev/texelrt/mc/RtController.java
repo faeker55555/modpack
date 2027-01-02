@@ -1229,6 +1229,7 @@ private void queueNeighbours(long k) {
         p.itemLights = 0;
         if (RtConfig.HELD_LIGHT.get()) heldLight.fillDropped(mc, level, mc.getTimer().getGameTimeDeltaPartialTick(false), p, RtConfig.HELD_STRENGTH.get().floatValue());
         heldLight.fillTanks(level, p, 1f);
+        heldLight.fillShips(mc, level, entities.shipLamps, p, 1f);
         p.sunFilter = sky && RtConfig.SUN_FILTER.get();
         p.caustics = sky && RtConfig.CAUSTICS.get();
         p.causticStrength = RtConfig.CAUSTIC_STRENGTH.get().floatValue();

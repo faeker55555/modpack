@@ -84,6 +84,9 @@ public final class EntityCapture {
     private Map<Long, double[]> prevPos = new HashMap<>(), nextPos = new HashMap<>();
     // the object that is being rendered right now
     private int curTag;
+    /** s-0705: light sources aboard Sable sub-levels, at their world position this frame (HeldLight.fillShips). */
+    record ShipLamp(double x, double y, double z, BlockPos plot, int light) {}
+    final java.util.List<ShipLamp> shipLamps = new java.util.ArrayList<>();
     private final Map<Integer, Integer> glowing = new HashMap<>();   // object tag -> emission level (glowing item entities)
     private SableBridge.Xf curXf;
     private final Map<java.util.UUID, long[]> subBlocks = new HashMap<>();
@@ -127,6 +130,7 @@ public final class EntityCapture {
         captureCount++;
         selfTag = 0;
         glowing.clear();
+        shipLamps.clear();
         out.clear();
         caps.clear();
         nextPos.clear();
@@ -214,7 +218,9 @@ public final class EntityCapture {
                     SableBridge.Xf xf = xfs.computeIfAbsent(sub, s -> SableBridge.renderXf(s, partial));
                     if (xf == null) continue;
                     for (BlockEntity be : SableBridge.blockEntities(level, sub, 256)) {
-                        renderBlockEntity(bd, be, partial, src, xf, 0x20000000 ^ SableBridge.tagOf(xf.id, be.getBlockPos()));
+                        int tag = 0x20000000 ^ SableBridge.tagOf(xf.id, be.getBlockPos());
+                        if (HeldLight.isTank(be.getBlockState())) glowing.put(tag, be.getBlockState().getLightEmission(level, be.getBlockPos()) & 15);
+                        renderBlockEntity(bd, be, partial, src, xf, tag);
                         lastSubLevelObjects++;
                     }
                 }
@@ -256,7 +262,15 @@ public final class EntityCapture {
                 mp.set(l);
                 net.minecraft.world.level.block.state.BlockState bs = level.getBlockState(mp);
                 if (bs.isAir() || bs.getRenderShape() != net.minecraft.world.level.block.RenderShape.MODEL) continue;
-                begin(0x40000000 ^ SableBridge.tagOf(xf.id, mp), xf, mp.getX(), mp.getY(), mp.getZ());
+                int tag = 0x40000000 ^ SableBridge.tagOf(xf.id, mp);
+                int light = bs.getLightEmission(level, mp) & 15;        // s-0705: blocks aboard glow like blocks on the ground
+                if (light > 0) {
+                    if (!HeldLight.isTank(bs)) glowing.put(tag, light);     // a tank's light belongs to its fluid, not its walls
+                    double[] g = new double[3];
+                    xf.apply(mp.getX() + 0.5, mp.getY() + 0.5, mp.getZ() + 0.5, g);
+                    shipLamps.add(new ShipLamp(g[0], g[1], g[2], mp.immutable(), light));
+                }
+                begin(tag, xf, mp.getX(), mp.getY(), mp.getZ());
                 try {
                     net.minecraft.client.resources.model.BakedModel bm = brd.getBlockModel(bs);
                     var md = bm.getModelData(level, mp, bs, level.getModelData(mp));
@@ -279,12 +293,24 @@ public final class EntityCapture {
         BlockPos bp = be.getBlockPos();
         begin(tag, xf, bp.getX(), bp.getY(), bp.getZ());
         try {
-            bd.render(be, partial, new PoseStack(), src);       // renders at the block's own origin; vanilla's LevelRenderer does the translation
+            if (xf == null) bd.render(be, partial, new PoseStack(), src);       // renders at the block's own origin; vanilla's LevelRenderer does the translation
+            else renderAboard(bd, be, partial, src);
         } catch (Throwable t) {
             skippedEntities++;
         }
         end();
         lastBlockEntities++;
+    }
+
+    /**
+     * s-0705: the dispatcher's render() drops block entities that are far from the camera, and a sub-level's sit at far-off plot
+     * coordinates: call the renderer directly (the caller has already range checked the sub-level).
+     */
+    private static <T extends BlockEntity> void renderAboard(BlockEntityRenderDispatcher bd, T be, float partial, MultiBufferSource src) {
+        var renderer = bd.getRenderer(be);
+        if (renderer == null || !be.getType().isValid(be.getBlockState())) return;
+        renderer.render(be, partial, new PoseStack(), src, net.minecraft.client.renderer.LevelRenderer.getLightColor(be.getLevel(), be.getBlockPos()),
+            net.minecraft.client.renderer.texture.OverlayTexture.NO_OVERLAY);
     }
 
     private void begin(int tag, SableBridge.Xf xf, double ax, double ay, double az) {

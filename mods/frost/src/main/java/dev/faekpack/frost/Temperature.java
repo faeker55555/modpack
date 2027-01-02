@@ -16,7 +16,20 @@ public final class Temperature {
     /** Biome base temperature x 10 minus this: plains -24, snowy biomes -32 before the other terms. */
     public static final float WINTER_OFFSET = 32f;
 
+    /** Block light that moving structures (Sable sub-levels) cast on a world position; set by the client. */
+    public static volatile java.util.function.ToIntBiFunction<Level, BlockPos> SHIP_LIGHT = (level, pos) -> 0;
+
+    /** World block light, or a ship's if that is stronger. */
+    public static int blockLight(Level level, BlockPos pos) {
+        return Math.max(level.getBrightness(LightLayer.BLOCK, pos), SHIP_LIGHT.applyAsInt(level, pos));
+    }
+
     public static float at(Level level, BlockPos pos) {
+        return at(level, pos, blockLight(level, pos));
+    }
+
+    /** The world's air temperature at `pos`, warmed by the given block light. */
+    public static float at(Level level, BlockPos pos, int blockLight) {
         if (level.dimensionType().ultraWarm()) return 60f;
         if (!level.dimensionType().hasSkyLight()) return 5f;
         if (level.getFluidState(pos).is(FluidTags.LAVA)) return 900f;
@@ -28,7 +41,7 @@ public final class Temperature {
         t += 3f * (float) Math.sin((level.getDayTime() % 24000L) / 24000.0 * Math.PI * 2.0);
         if (level.isRaining()) t -= 2f;
         t += (15 - level.getBrightness(LightLayer.SKY, pos)) * 0.5f;      // shelter
-        t += level.getBrightness(LightLayer.BLOCK, pos) * 2.2f;           // torches, fire, lava, burners
+        t += blockLight * 2.2f;           // torches, fire, lava, burners
         return t;
     }
 

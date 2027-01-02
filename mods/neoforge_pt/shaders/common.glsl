@@ -916,7 +916,7 @@ int so_y(Hit h) { return int(sec[h.s].oy); }
 
 vec4 frostAt(Hit h) {
     if ((frostOn & 1u) == 0u || (h.info & (INFO_WATER | INFO_GLASS | INFO_SELF)) != 0u) return vec4(0.0);
-    if ((h.info & INFO_ENTITY) != 0u) return frostShip(h);
+    if ((h.info & INFO_ENTITY) != 0u) return (h.info & 15u) != 0u ? vec4(0.0) : frostShip(h);   // s-0705: glowing faces (lava in a tank) do not rime
     if ((h.info & INFO_ENTATLAS) != 0u) return vec4(0.0);
     if ((h.info & INFO_LEAVES) != 0u) {                 // s-0704: white all over, no exposure test
         ivec3 so = ivec3(sec[h.s].ox, sec[h.s].oy, sec[h.s].oz);
@@ -1640,7 +1640,9 @@ vec3 sunLit(vec3 P, vec3 N, float v, int s0) {        // s0 = section of the tex
 // ------------------------------------------------------------------ light in the player's hand (s-0537)
 // Evaluated directly for every texel that is looked at and never cached: it moves with the camera, a cached value would trail behind. The one shadow ray starts at
 // the TEXEL CENTRE, so shadow edges run along the texel grid and there is no noise. Returns irradiance / PI (cosine included), L = direction towards the light.
-// One point lamp. `skip` = how far short of the lamp the shadow ray stops (a dropped item must not shadow its own light).
+// One point lamp. `skip` >= 0: how far short of the lamp the shadow ray stops (a dropped item must not shadow its own light).
+// `skip` < 0 (s-0705): the lamp is the fluid inside a tank, -skip = width + 8 * height of the tank in blocks. The shadow ray stops where it
+// reaches the fluid box, so it has to cross the tank's real wall: opaque texels block it, window texels let it out.
 vec3 pointLamp(vec3 lp, float reach, vec3 col, float skip, vec3 P, vec3 N, vec3 Ng, out vec3 L) {
     L = vec3(0.0, 1.0, 0.0);
     if (reach <= 0.0) return vec3(0.0);
@@ -1654,7 +1656,17 @@ vec3 pointLamp(vec3 lp, float reach, vec3 col, float skip, vec3 P, vec3 N, vec3 
     float w = 1.0 - d2 / r2;
     vec3 e = col * (c * w * w / (d2 + 1.2));             // softened near the lamp: a wall at arm's length must not burn out
     if (max(e.r, max(e.g, e.b)) < 2e-4) return vec3(0.0);
-    if (d > skip + 0.02 && occluded(P + Ng * 0.003, L, d - skip)) return vec3(0.0);
+    float tmax = d - skip;
+    if (skip < 0.0) {
+        float wd = mod(-skip, 8.0), ht = floor(-skip / 8.0);
+        // the box must CONTAIN the fluid (Create insets it 0.0703) and stay inside the 1/16 walls; floor and lid are a quarter block deep
+        vec3 hb = vec3(0.5 * wd - 0.067, 0.5 * ht - 0.24, 0.5 * wd - 0.067);
+        vec3 O = P + Ng * 0.003;
+        vec3 iv = 1.0 / mix(L, vec3(1e-6), lessThan(abs(L), vec3(1e-6)));
+        vec3 a = (lp - hb - O) * iv, b = (lp + hb - O) * iv, lo = min(a, b);
+        tmax = max(lo.x, max(lo.y, lo.z));              // entry into the fluid box; <= 0 = already inside
+    }
+    if (tmax > 0.02 && occluded(P + Ng * 0.003, L, tmax)) return vec3(0.0);
     return e;
 }
 
@@ -1663,7 +1675,7 @@ vec3 heldLight(vec3 P, vec3 N, vec3 Ng, out vec3 L) {
     vec3 sum = pointLamp(hl0.xyz, hl0.w, hl1.rgb, 0.1, P, N, Ng, L);
     for (int i = 0; i < int(il.x); i++) {
         vec3 Li;
-        vec3 e = pointLamp(ilP[i].xyz, ilP[i].w, ilC[i].rgb, max(ilC[i].w, 0.3), P, N, Ng, Li);
+        vec3 e = pointLamp(ilP[i].xyz, ilP[i].w, ilC[i].rgb, ilC[i].w < 0.0 ? ilC[i].w : max(ilC[i].w, 0.3), P, N, Ng, Li);
         if (e.r + e.g + e.b > 0.0) { if (sum.r + sum.g + sum.b <= 0.0) L = Li; sum += e; }
     }
     return sum;

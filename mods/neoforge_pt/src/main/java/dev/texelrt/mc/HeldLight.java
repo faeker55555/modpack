@@ -122,21 +122,81 @@ final class HeldLight {
             }
         }
         found.sort(Comparator.comparingDouble(b -> b.getCenter().distanceToSqr(cam)));
-        List<net.minecraft.core.BlockPos> used = new ArrayList<>();
+        // Create lights each block of a multiblock by how far it is filled: the tank shines with its brightest block
+        java.util.Map<net.minecraft.core.BlockPos, Integer> brightest = new java.util.HashMap<>();
+        for (var b : found) brightest.merge(tankOrigin(level.getBlockEntity(b), b), level.getBlockState(b).getLightEmission(level, b), Math::max);
+        java.util.Set<net.minecraft.core.BlockPos> used = new java.util.HashSet<>();
         for (var b : found) {
             if (p.itemLights >= 8) break;
-            if (used.stream().anyMatch(u -> u.distSqr(b) < 5)) continue;       // one lamp for a cluster of tank blocks
-            used.add(b);
-            int lv = level.getBlockState(b).getLightEmission(level, b), i = p.itemLights++ * 4;
+            var be = level.getBlockEntity(b);
+            // one lamp per tank, in the middle of the whole multiblock
+            var origin = tankOrigin(be, b);
+            if (!used.add(origin)) continue;
+            int width = tankSize(be, "getWidth", 1, 3), height = tankSize(be, "getHeight", 1, 32);
+            int lv = brightest.get(origin), i = p.itemLights++ * 4;
             float l = lv / 15f, s = 7.5f * l * l * strength;
-            p.itemPos[i] = (float) (b.getX() + 0.5 - p.camX);
-            p.itemPos[i + 1] = (float) (b.getY() + 0.5 - p.camY);
-            p.itemPos[i + 2] = (float) (b.getZ() + 0.5 - p.camZ);
-            p.itemPos[i + 3] = 5f + lv * 1.1f;
+            p.itemPos[i] = (float) (origin.getX() + 0.5 * width - p.camX);
+            p.itemPos[i + 1] = (float) (origin.getY() + 0.5 * height - p.camY);
+            p.itemPos[i + 2] = (float) (origin.getZ() + 0.5 * width - p.camZ);
+            p.itemPos[i + 3] = 5f + lv * 1.1f + 0.5f * Math.max(width, height);
             p.itemColor[i] = s;
             p.itemColor[i + 1] = 0.62f * s;
             p.itemColor[i + 2] = 0.30f * s;
-            p.itemColor[i + 3] = 0.9f;                 // shadow rays stop short of the tank itself
+            p.itemColor[i + 3] = -(width + 8f * height);   // tank lamp: shadow rays cross the tank walls (pointLamp)
+        }
+    }
+
+    /** s-0705: lamps for the light sources aboard sub-levels, nearest first; sources within 3 blocks share one lamp. */
+    void fillShips(Minecraft mc, ClientLevel level, List<EntityCapture.ShipLamp> lamps, FrameParams p, float strength) {
+        if (mc.player == null || strength <= 0f || lamps.isEmpty()) return;
+        var cam = new Vec3(p.camX, p.camY, p.camZ);
+        List<EntityCapture.ShipLamp> sorted = new ArrayList<>(lamps), used = new ArrayList<>();
+        sorted.sort(Comparator.comparingDouble(s -> cam.distanceToSqr(s.x(), s.y(), s.z())));
+        for (var s : sorted) {
+            if (p.itemLights >= 8) break;
+            if (used.stream().anyMatch(u -> new Vec3(u.x(), u.y(), u.z()).distanceToSqr(s.x(), s.y(), s.z()) < 9.0)) continue;
+            used.add(s);
+            var st = level.getBlockState(s.plot());
+            int i = p.itemLights++ * 4;
+            int light = s.light();
+            for (var o : sorted) if (new Vec3(o.x(), o.y(), o.z()).distanceToSqr(s.x(), s.y(), s.z()) < 9.0) light = Math.max(light, o.light());
+            float l = light / 15f, e = 7.5f * l * l * strength;
+            float r = 1f, g = 0.62f, b = 0.30f, skip = 0.9f;           // 0.9: past the block's own cube
+            if (isTank(st)) {
+                skip = -(1 + 8);                                        // through its walls (exact while the ship is axis aligned)
+            } else {
+                Glow gl = glow(mc, level, mc.player, new ItemStack(st.getBlock()));
+                if (gl.level > 0) { r = gl.r; g = gl.g; b = gl.b; }
+            }
+            p.itemPos[i] = (float) (s.x() - p.camX);
+            p.itemPos[i + 1] = (float) (s.y() - p.camY);
+            p.itemPos[i + 2] = (float) (s.z() - p.camZ);
+            p.itemPos[i + 3] = 5f + light * 1.1f;
+            p.itemColor[i] = r * e;
+            p.itemColor[i + 1] = g * e;
+            p.itemColor[i + 2] = b * e;
+            p.itemColor[i + 3] = skip;
+        }
+    }
+
+    /** Lowest corner of the multiblock tank this block belongs to (Create's controller position); the block itself if unknown. */
+    private static net.minecraft.core.BlockPos tankOrigin(Object be, net.minecraft.core.BlockPos self) {
+        try {
+            if (be != null && be.getClass().getMethod("getController").invoke(be) instanceof net.minecraft.core.BlockPos c) return c;
+        } catch (ReflectiveOperationException ignored) {
+        }
+        return self;
+    }
+
+    /** Width / height of the multiblock, asked from its controller. */
+    private static int tankSize(Object be, String getter, int fallback, int max) {
+        try {
+            if (be == null) return fallback;
+            Object c = be.getClass().getMethod("getControllerBE").invoke(be);
+            if (c == null) return fallback;
+            return Math.max(1, Math.min(max, (Integer) c.getClass().getMethod(getter).invoke(c)));
+        } catch (ReflectiveOperationException | ClassCastException e) {
+            return fallback;
         }
     }
 

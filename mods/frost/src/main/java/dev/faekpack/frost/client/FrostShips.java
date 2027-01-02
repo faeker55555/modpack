@@ -36,6 +36,10 @@ final class FrostShips {
         final int[] columns = new int[SIDE * SIDE];
         long builtAt;
         int version;
+        int minY, maxY;
+        /** World position -> plot position, and the world box within reach of the ship's light. */
+        Matrix4d inverse;
+        double[] reach;
 
         int value(int x, int z) {
             return x < 0 || z < 0 || x >= sizeX || z >= sizeZ ? 0 : columns[z * SIDE + x];
@@ -100,6 +104,7 @@ final class FrostShips {
                 if (s == null) { s = new Ship(); s.sub = sub; }
                 seen.put(sub, s);
                 if (System.nanoTime() - s.builtAt > 1_000_000_000L) columns(now, s);
+                locate(s);
                 SHIPS.add(s);
                 if (SHIPS.size() == MAX) break;
             }
@@ -111,6 +116,40 @@ final class FrostShips {
         }
     }
 
+    static {
+        Temperature.SHIP_LIGHT = FrostShips::lightAt;
+    }
+
+    private static void locate(Ship s) throws ReflectiveOperationException {
+        Matrix4d m = pose(s, 1f);
+        double[] r = {1e18, 1e18, 1e18, -1e18, -1e18, -1e18};
+        org.joml.Vector3d v = new org.joml.Vector3d();
+        for (int i = 0; i < 8; i++) {
+            m.transformPosition((i & 1) == 0 ? s.baseX : s.baseX + s.sizeX, (i & 2) == 0 ? s.minY : s.maxY,
+                (i & 4) == 0 ? s.baseZ : s.baseZ + s.sizeZ, v);
+            for (int a = 0; a < 3; a++) {
+                r[a] = Math.min(r[a], v.get(a) - 15);
+                r[a + 3] = Math.max(r[a + 3], v.get(a) + 15);
+            }
+        }
+        s.reach = r;
+        s.inverse = m.invert();
+    }
+
+    /** Block light the ships cast on a world position, read from the light inside their plots. */
+    private static int lightAt(net.minecraft.world.level.Level at, BlockPos pos) {
+        if (at != level) return 0;
+        int light = 0;
+        double x = pos.getX() + 0.5, y = pos.getY() + 0.5, z = pos.getZ() + 0.5;
+        for (Ship s : SHIPS) {
+            double[] r = s.reach;
+            if (r == null || x < r[0] || y < r[1] || z < r[2] || x > r[3] || y > r[4] || z > r[5]) continue;
+            var p = s.inverse.transformPosition(new org.joml.Vector3d(x, y, z));
+            light = Math.max(light, at.getBrightness(LightLayer.BLOCK, BlockPos.containing(p.x, p.y, p.z)));
+        }
+        return light;
+    }
+
     private static void columns(ClientLevel level, Ship s) throws ReflectiveOperationException {
         if (getPlot == null) getPlot = s.sub.getClass().getMethod("getPlot");
         List<LevelChunk> chunks = new ArrayList<>();
@@ -120,7 +159,7 @@ final class FrostShips {
         }
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         Map<Long, Integer> tops = new HashMap<>();
-        int minX = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE;
+        int minX = Integer.MAX_VALUE, minZ = Integer.MAX_VALUE, minY = Integer.MAX_VALUE, maxY = Integer.MIN_VALUE;
         for (LevelChunk c : chunks) {
             ChunkPos at = c.getPos();
             for (int i = 0; i < c.getSectionsCount(); i++) {
@@ -133,6 +172,8 @@ final class FrostShips {
                     tops.merge(BlockPos.asLong(pos.getX(), 0, pos.getZ()), y0 + y + 1, Math::max);
                     minX = Math.min(minX, pos.getX());
                     minZ = Math.min(minZ, pos.getZ());
+                    minY = Math.min(minY, y0 + y);
+                    maxY = Math.max(maxY, y0 + y + 1);
                 }
             }
         }
@@ -142,21 +183,19 @@ final class FrostShips {
         s.baseX = minX;
         s.baseZ = minZ;
         s.sizeX = s.sizeZ = 1;
-        // air temperature where the ship is; block light aboard warms single columns
-        float air = 0f;
-        try {
-            var m = pose(s, 1f);
-            var first = tops.entrySet().iterator().next();
-            var at = m.transformPosition(new org.joml.Vector3d(BlockPos.getX(first.getKey()) + 0.5, first.getValue() + 6, BlockPos.getZ(first.getKey()) + 0.5));
-            air = Temperature.at(level, BlockPos.containing(at.x, at.y, at.z));
-        } catch (ReflectiveOperationException e) {
-            return;
-        }
+        s.minY = minY;
+        s.maxY = maxY;
+        // each column reads the real air where it currently is in the world; fire and lamps aboard or nearby warm it
+        Matrix4d m = pose(s, 1f);
+        org.joml.Vector3d w = new org.joml.Vector3d();
         for (var e : tops.entrySet()) {
             int x = BlockPos.getX(e.getKey()), z = BlockPos.getZ(e.getKey()), lx = x - minX, lz = z - minZ;
             if (lx >= SIDE || lz >= SIDE) continue;
             int heat = level.getBrightness(LightLayer.BLOCK, pos.set(x, e.getValue(), z));
-            float f = FrostField.forced >= 0f ? FrostField.forced : Temperature.frostFor(air + heat * 2.2f);
+            m.transformPosition(x + 0.5, e.getValue() + 0.5, z + 0.5, w);
+            BlockPos world = BlockPos.containing(w.x, w.y, w.z);
+            float f = FrostField.forced >= 0f ? FrostField.forced
+                : Temperature.frostFor(Temperature.at(level, world, Math.max(heat, Temperature.blockLight(level, world))));
             s.columns[lz * SIDE + lx] = (e.getValue() + 2048) << 8 | Math.round(f * 255f);
             s.sizeX = Math.max(s.sizeX, lx + 1);
             s.sizeZ = Math.max(s.sizeZ, lz + 1);
