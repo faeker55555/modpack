@@ -366,7 +366,7 @@ void main() {
                 if ((g.k.z & 0x20000u) != 0u) {                       // thin sheet (cutout leaves / plants)
                     if (ndlT < 0.2) bv = vec3(sssSunVis(P, N, rng));
                 } else {                                              // solid block: random walk; more walks while the texel is young
-                    int walks = cnt < 32u ? 8 : 2;
+                    int walks = g.pos.w > 16.0 ? 1 : (cnt < 32u ? 4 : 2);   // s-0703: grass blocks walk too now; the glow is a few cm at edges, sub-pixel far away
                     float amt = float((g.k.z >> 8u) & 255u) * (1.0 / 255.0);
                     for (int i = 0; i < walks; i++) bv += sssWalk(P, N, g.alb.rgb, amt, rng);
                     bv /= float(walks);
