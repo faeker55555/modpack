@@ -37,6 +37,8 @@ public final class GeometryService implements AutoCloseable {
     public static final int INFO_ICE = 0x20;
     /** s-0565: the first-person player's own body: visible to mirror rays only. */
     public static final int INFO_SELF = 0x40;
+    /** s-0703 (#22): cutout-layer face of a block that has a body (grass block, snow variants): alpha tested, but NOT a thin sheet for subsurface scattering. */
+    public static final int INFO_BODY = 0x100000;
 
     public record Meshed(int job, int sx, int sy, int sz, int nOpaque, int nCutout, int bvhNodes, int bvhDepth,
                          float[] bmin, float[] bmax, int micros, int degenerate, int duplicate, ByteBuffer verts) {}

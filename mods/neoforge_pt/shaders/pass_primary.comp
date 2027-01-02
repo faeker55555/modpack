@@ -186,7 +186,7 @@ void main() {
     o.nrm = vec4(h.n, 0.0);
     o.alb = vec4(alb, em);
     uint tintBit = isEnt || (sec[h.s].nCutout >> 31) != 0u ? 0x10000u : 0u;      // s-0540: k.z bit 16: the sun may come through glass or water here
-    o.k = uvec4(key, slot, 1u | metal | gridBit | sssBits | tintBit | lodMatBit | ((h.info & INFO_CUTOUT) != 0u ? 0x20000u : 0u), (winner ? 1u : 0u) | want | lodBits);   // w: bit 0 frame winner, bits 1..3 wanted paths (wantClass), bits 4..23 LOD (see snapTexelLod)
+    o.k = uvec4(key, slot, 1u | metal | gridBit | sssBits | tintBit | lodMatBit | ((h.info & (INFO_CUTOUT | INFO_BODY)) == INFO_CUTOUT ? 0x20000u : 0u), (winner ? 1u : 0u) | want | lodBits);   // w: bit 0 frame winner, bits 1..3 wanted paths (wantClass), bits 4..23 LOD (see snapTexelLod)
     o.sn = vec4(ns, ao);
     o.sp = vec4(f0c, alpha);
     storePix(idx, o);

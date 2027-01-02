@@ -151,6 +151,7 @@ const uint INFO_CUTOUT = 0x100u, INFO_WATER = 0x200u, INFO_ENTITY = 0x400u, INFO
 const uint INFO_CLEAR = 0x10u, INFO_ICE = 0x20u;
 // s-0565 (u-0117): INFO_SELF = the first-person player's own body. Camera, shadow and bounce rays pass through it; mirror rays (traceMirror) see it.
 const uint INFO_SELF = 0x40u;
+const uint INFO_BODY = 0x100000u;   // s-0703: cutout-layer face of a solid block: not a thin sheet for SSS
 bool gMirror = false;
 // INFO_FLAT (s-0459): terrain LOD cell. tint = albedo (no texture, no labPBR), u/v = cell centre (section local x/z), pad = LOD level.
 const uint INFO_FLAT = 0x8000u;
@@ -1075,7 +1076,7 @@ float sunVisL(vec3 P, vec3 N, inout uint rng, out vec3 L) {        // L = the di
 }
 // modpack issue #3: a sun ray stopped by a SOLID subsurface block (snow ...) goes on through it, dimmed by the thickness crossed, so what lets light
 // through also casts a lighter shadow. o = ray start, L = direction towards the sun. Returns the share of the sunlight that arrives.
-const float SSS_SHADOW_MFP = 0.9;      // blocks: the light falls to 1/e
+const float SSS_SHADOW_MFP = 0.12;     // blocks: the light falls to 1/e. s-0703 (#22): was 0.9, a full snow block lit its own shadow; thin layers still pass
 float sunThroughSss(vec3 o, vec3 L) {
     float f = 1.0, thick = 0.0;
     bool inside = false;
@@ -1128,7 +1129,7 @@ float sssSunVis(vec3 P, vec3 N, inout uint rng) {   // THIN SHEETS only (cutout 
             int p = rayQueryGetIntersectionPrimitiveIndexEXT(rq, false);
             Vertex a, b2, c;
             fetchTri(s, g, p, a, b2, c);
-            bool leaf = (a.info & INFO_CUTOUT) != 0u;
+            bool leaf = (a.info & (INFO_CUTOUT | INFO_BODY)) == INFO_CUTOUT;   // s-0703: a grass block is not a leaf
             if (!leaf) {
                 vec3 gn = cross(vec3(b2.x, b2.y, b2.z) - vec3(a.x, a.y, a.z), vec3(c.x, c.y, c.z) - vec3(a.x, a.y, a.z));
                 if (dot(gn, L) > 0.0 && rayQueryGetIntersectionTEXT(rq, false) < SSS_THICKNESS) continue;
@@ -1552,7 +1553,7 @@ vec3 sssWalk(vec3 P, vec3 N, vec3 albedo, float s, inout uint rng) {
     for (int i = 0; i < 24; i++) {
         float step = -log(max(1.0 - rnd(rng), 1e-6)) * mfp;
         rayQueryEXT rq;
-        rayQueryInitializeEXT(rq, tlas, gl_RayFlagsCullNoOpaqueEXT, mask, x, 0.00005, w, step);
+        rayQueryInitializeEXT(rq, tlas, gl_RayFlagsOpaqueEXT, mask, x, 0.00005, w, step);   // s-0703: includes cutout-layer bodies
         while (rayQueryProceedEXT(rq)) { }
         if (rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionTriangleEXT) {
             Vertex va, vb, vc;

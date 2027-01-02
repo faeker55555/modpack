@@ -21,6 +21,9 @@ import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.BlockAndTintGetter;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.LeavesBlock;
+import net.minecraft.world.level.block.SnowLayerBlock;
+import net.minecraft.world.level.block.StairBlock;
+import net.minecraft.world.level.block.SlabBlock;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -129,6 +132,8 @@ public final class SectionMesher {
                     } else if (isGlass(st)) {
                         info |= GeometryService.INFO_GLASS | GeometryService.INFO_CLEAR;       // s-0565: clear glass is cut out in vanilla, but it is still glass
                     }
+                    // s-0703 (#22): grass blocks and snow-covered variants are drawn cutout, but light must not treat them like a leaf
+                    if ((info & GeometryService.INFO_CUTOUT) != 0 && hasBody(level, pos, st)) info |= GeometryService.INFO_BODY;
                     long seed = st.getSeed(pos);
                     boolean leaf = st.getBlock() instanceof LeavesBlock;
                     for (int di = -1; di < DIRS.length; di++) {
@@ -182,6 +187,11 @@ public final class SectionMesher {
         return new Result(out, verts, h);
     }
 
+
+    private static boolean hasBody(BlockAndTintGetter level, BlockPos p, BlockState st) {
+        Block b = st.getBlock();
+        return st.isSolidRender(level, p) || b instanceof SlabBlock || b instanceof StairBlock || b instanceof SnowLayerBlock;
+    }
 
     // ------------------------------------------------------------------ water
     private boolean isWater(BlockAndTintGetter level, BlockPos p) {

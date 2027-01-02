@@ -1,19 +1,16 @@
 package dev.texelrt.mc;
 
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import com.mojang.blaze3d.platform.NativeImage;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
+import net.minecraft.client.resources.metadata.animation.AnimationMetadataSection;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.packs.resources.Resource;
 import net.minecraft.server.packs.resources.ResourceManager;
 import org.lwjgl.system.MemoryUtil;
 
 import java.io.InputStream;
-import java.io.Reader;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.IntBuffer;
@@ -61,7 +58,7 @@ public final class AnimTextures {
 
     private static final class Anim {
         ResourceLocation sprite;
-        int sx, sy, sw, sh;
+        int sx, sy, sw, sh, top;
         List<int[]> frames = new ArrayList<>();   // { index into the PNG strip }
         int frametime;
         boolean interpolate;
@@ -76,33 +73,21 @@ public final class AnimTextures {
         try {
             ResourceManager rm = mc.getResourceManager();
             TextureAtlas atlasObj = mc.getModelManager().getAtlas(TextureAtlas.LOCATION_BLOCKS);
-            Map<ResourceLocation, Resource> metas = rm.listResources("textures", l -> l.getPath().endsWith(".png.mcmeta"));
             List<Anim> anims = new ArrayList<>();
-            int rows = 0;
-            List<Map.Entry<ResourceLocation, Resource>> metaList = new ArrayList<>(metas.entrySet());
-            // s-0369: the table holds MAX_ANIMS sprites; vanilla ones (water, lava, fire, portal ...) come first so a resource pack with
-            // many animated textures can never push them out
-            metaList.sort((x, y) -> {
-                boolean vx = x.getKey().getNamespace().equals("minecraft"), vy = y.getKey().getNamespace().equals("minecraft");
+            int[] used = new int[w];                    // appended rows already taken, per atlas column
+            int rows = 0, dropped = 0;
+            // s-0703: .mcmeta files are metadata, listResources never returns them (nothing animated at all, GitHub #23),
+            // so ask the atlas which sprites tick. s-0369: vanilla sprites first, a resource pack can never push them out.
+            List<ResourceLocation> ids = new ArrayList<>();
+            for (Map.Entry<ResourceLocation, TextureAtlasSprite> e : atlasObj.getTextures().entrySet())
+                if (e.getValue().contents().getUniqueFrames().limit(2).count() > 1) ids.add(e.getKey());
+            ids.sort((x, y) -> {
+                boolean vx = x.getNamespace().equals("minecraft"), vy = y.getNamespace().equals("minecraft");
                 if (vx != vy) return vx ? -1 : 1;
-                return x.getKey().compareTo(y.getKey());
+                return x.compareTo(y);
             });
-            for (Map.Entry<ResourceLocation, Resource> e : metaList) {
-                String path = e.getKey().getPath();
-                if (!path.startsWith("textures/")) continue;
-                String spritePath = path.substring("textures/".length(), path.length() - ".png.mcmeta".length());
-                ResourceLocation spriteId = ResourceLocation.fromNamespaceAndPath(e.getKey().getNamespace(), spritePath);
-                JsonObject animObj;
-                try (Reader r = e.getValue().openAsReader()) {
-                    JsonElement root = JsonParser.parseReader(r);
-                    if (!root.isJsonObject()) continue;
-                    JsonElement a = root.getAsJsonObject().get("animation");
-                    if (a == null || !a.isJsonObject()) continue;
-                    animObj = a.getAsJsonObject();
-                } catch (Exception ex) {
-                    continue;
-                }
-                if (anims.size() >= MAX_ANIMS) break;
+            for (ResourceLocation spriteId : ids) {
+                if (anims.size() >= MAX_ANIMS) { dropped++; continue; }
                 TextureAtlasSprite sp = atlasObj.getSprite(spriteId);
                 if (sp == null || !sp.contents().name().equals(spriteId)) continue;      // not a block-atlas sprite
                 int sw = sp.contents().width(), sh = sp.contents().height();
@@ -110,8 +95,7 @@ public final class AnimTextures {
                 if (sw <= 0 || sh <= 0 || sx < 0 || sy < 0 || sx + sw > w || sy + sh > h) continue;
                 Anim a = new Anim();
                 a.sprite = spriteId; a.sx = sx; a.sy = sy; a.sw = sw; a.sh = sh;
-                a.frametime = animObj.has("frametime") ? Math.max(1, animObj.get("frametime").getAsInt()) : 1;
-                a.interpolate = animObj.has("interpolate") && animObj.get("interpolate").getAsBoolean();
+                AnimationMetadataSection meta;
                 Resource png;
                 try {
                     png = rm.getResource(spriteId.withPrefix("textures/").withSuffix(".png")).orElse(null);
@@ -120,43 +104,45 @@ public final class AnimTextures {
                 }
                 if (png == null) continue;
                 try (InputStream in = png.open(); NativeImage img = NativeImage.read(in)) {
+                    meta = png.metadata().getSection(AnimationMetadataSection.SERIALIZER).orElse(null);
+                    if (meta == null) continue;
+                    a.frametime = Math.max(1, meta.getDefaultFrameTime());
+                    a.interpolate = meta.isInterpolatedFrames();
                     int iw = img.getWidth(), ih = img.getHeight();
                     if (iw <= 0 || ih < iw) continue;
                     int nTotal = ih / iw;                                   // frames in the strip
                     if (nTotal <= 1) continue;                              // a still texture: nothing to animate
                     List<Integer> order = new ArrayList<>();
-                    if (animObj.has("frames") && animObj.get("frames").isJsonArray()) {
-                        for (JsonElement fr : animObj.getAsJsonArray("frames")) {
-                            if (fr.isJsonPrimitive()) order.add(fr.getAsInt());
-                            else if (fr.isJsonObject() && fr.getAsJsonObject().has("index")) order.add(fr.getAsJsonObject().get("index").getAsInt());
-                        }
-                    }
+                    meta.forEachFrame((index, time) -> order.add(index));
                     if (order.isEmpty()) for (int i = 0; i < nTotal; i++) order.add(i);
                     int n = Math.min(order.size(), MAX_FRAMES);
                     for (int i = 0; i < n; i++) a.frames.add(new int[]{ Math.max(0, Math.min(nTotal - 1, order.get(i))) });
-                    int need = n * sh;
-                    if (h + rows + need > MAX_HEIGHT) continue;
+                    int need = n * sh, top = 0;
+                    for (int c = sx; c < sx + sw; c++) top = Math.max(top, used[c]);
+                    if (h + top + need > MAX_HEIGHT) { dropped++; continue; }
+                    a.top = top;                        // strips of sprites in different columns share rows
+                    for (int c = sx; c < sx + sw; c++) used[c] = top + need;
                     anims.add(a);
-                    rows += need;
+                    rows = Math.max(rows, top + need);
                 } catch (Exception ex) {
                     dev.texelrt.TexelRtMod.LOG.warn("TexelRT: cannot read animated texture {}: {}", spriteId, ex.toString());
                 }
             }
             if (anims.isEmpty()) return null;
             int newH = h + rows;
-            ByteBuffer out = MemoryUtil.memAlloc(w * newH * 4);
+            ByteBuffer out = MemoryUtil.memCalloc(w * newH * 4);   // gaps between strips stay transparent
             out.order(ByteOrder.LITTLE_ENDIAN);
             IntBuffer dst = out.asIntBuffer();
             IntBuffer src = atlas.duplicate().order(ByteOrder.LITTLE_ENDIAN).asIntBuffer();
             for (int i = 0, n = w * h; i < n; i++) dst.put(i, src.get(i));
             int[] table = new int[MAX_ANIMS * ENTRY];
-            int count = 0, frames = 0, baseY = h;
+            int count = 0, frames = 0;
             for (Anim a : anims) {
                 Resource png = rm.getResource(a.sprite.withPrefix("textures/").withSuffix(".png")).orElse(null);
                 if (png == null) continue;
                 try (InputStream in = png.open(); NativeImage img = NativeImage.read(in)) {
                     int iw = img.getWidth();
-                    int n = a.frames.size();
+                    int n = a.frames.size(), baseY = h + a.top;
                     for (int k = 0; k < n; k++) {
                         int fi = a.frames.get(k)[0];
                         for (int r = 0; r < a.sh; r++) {
@@ -176,13 +162,13 @@ public final class AnimTextures {
                     table[o + 1] = Float.floatToRawIntBits(vStep);
                     table[o + 2] = n;
                     table[o + 3] = (a.frametime & 0xFF) | (a.interpolate ? 1 << 8 : 0);
-                    baseY += n * a.sh;
                     frames += n;
                     dev.texelrt.TexelRtMod.LOG.info("TexelRT: animated sprite #{} {} ({} frames, frametime {} ticks{})", id, a.sprite, n, a.frametime, a.interpolate ? ", interpolated" : "");
                 } catch (Exception ex) {
                     dev.texelrt.TexelRtMod.LOG.warn("TexelRT: cannot read animated frames of {}: {}", a.sprite, ex.toString());
                 }
             }
+            if (dropped > 0) dev.texelrt.TexelRtMod.LOG.warn("TexelRT: {} animated sprites left static (table or atlas height limit)", dropped);
             if (count == 0) { MemoryUtil.memFree(out); return null; }
             return new Result(out, newH, table, count, frames, rows);
         } catch (Exception ex) {
