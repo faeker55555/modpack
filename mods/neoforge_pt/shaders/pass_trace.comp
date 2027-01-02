@@ -34,6 +34,11 @@
 // next level: the coarser texel over it when the camera comes closer, the mean of the finer texels under it when it moves away. It counts as a few
 // samples only, so its own paths soon outweigh the inherited value.
 const uint LOD_SEED_COUNT = 12u;
+// s-0697: a path reaching a converged radiance cell still traces on with probability K/n (first bounce K0, deeper K1)
+#ifndef RC_K0
+#define RC_K0 12.0
+#define RC_K1 6.0
+#endif
 void seedFromOtherLod(uint slot, Pix g) {
     int lvl = int((g.k.w >> 4u) & 15u), maxL = int(ev0.w & 255u);
     if ((g.k.z & 16u) == 0u || maxL <= 0) return;                  // world grid faces only
@@ -199,7 +204,7 @@ void main() {
                         float ndl = max(dot(h.n, lightDir.xyz), 0.0);
                         int c = rcFind(rcKey(h));
                         float cn = c >= 0 ? rcell[c].n : 0.0;
-                        if (cn >= RC_MIN && rnd(rng) >= clamp(48.0 / cn, 0.06, 1.0)) {
+                        if (cn >= RC_MIN && rnd(rng) >= clamp((b == 0 ? RC_K0 : RC_K1) / cn, 0.06, 1.0)) {
                             vec4 r = rcell[c].rad;
                             X += alb * (r.rgb + sunLit(hp, h.n, r.w, h.s));        // s-0537: coloured by glass / water on the way
                         } else {
