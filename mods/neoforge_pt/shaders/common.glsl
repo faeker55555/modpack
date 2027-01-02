@@ -909,12 +909,30 @@ vec4 frostShip(Hit h) {
     return vec4(0.0);
 }
 
+int so_y(Hit h) { return int(sec[h.s].oy); }
+
 vec4 frostAt(Hit h) {
     if (frostOn == 0u || (h.info & (INFO_WATER | INFO_GLASS | INFO_SELF)) != 0u) return vec4(0.0);
     if ((h.info & INFO_ENTITY) != 0u) return frostShip(h);
     if ((h.info & INFO_ENTATLAS) != 0u) return vec4(0.0);
     vec3 an = abs(h.n);
-    if (max(an.x, max(an.y, an.z)) < 0.99) return vec4(0.0);
+    if (max(an.x, max(an.y, an.z)) < 0.99) {
+        // crossed plant planes (grass, flowers, ferns): rime that thickens towards the tips
+        if ((h.info & INFO_CUTOUT) == 0u || an.y > 0.1 || min(an.x, an.z) < 0.6) return vec4(0.0);
+        ivec3 po = ivec3(sec[h.s].ox, sec[h.s].oy, sec[h.s].oz);
+        ivec3 pc = po + ivec3(floor(h.lp));
+        ivec2 pr = pc.xz - ivec2(int(u2.z), int(u2.w));
+        float pf = frostFar;
+        if (abs(pr.x) <= 126 && abs(pr.y) <= 126) {
+            uint v = FrostBuf(frostAddr).c[uint(pc.x & 255) | (uint(pc.z & 255) << 8)];
+            if (v == 0u || float(so_y(h)) + h.lp.y < float(int(v >> 8u) - 2048) - 0.05) return vec4(0.0);
+            pf = float(v & 255u) * (1.0 / 255.0);
+        }
+        ivec3 pt = po * 16 + ivec3(floor(h.lp * 16.0));
+        float up = fract(h.lp.y);
+        if (faekRand(pt, 11u) >= pf * (0.25 + 0.75 * up)) return vec4(0.0);
+        return vec4(0.88, 0.91, 0.95, 0.95);
+    }
     vec3 n = round(h.n);
     ivec3 so = ivec3(sec[h.s].ox, sec[h.s].oy, sec[h.s].oz);
     ivec3 col = so + ivec3(floor(h.lp + n * 0.01));       // the air column in front of the face
@@ -928,6 +946,20 @@ vec4 frostAt(Hit h) {
         float y = float(so.y) + h.lp.y;
         if (y < top - (n.y > 0.5 ? 0.995 : 0.005)) return vec4(0.0);      // under a roof / overhang
         f = float(v & 255u) * (1.0 / 255.0);
+        if (n.y > 0.5 && (h.info & INFO_FLAT) == 0u) {
+            // blend towards the neighbour columns of the same height, per texel, so the cover reads as one mass and not as blocks
+            vec2 q = (floor((h.lp.xz - n.xz * 0.01) * 16.0) + 0.5) / 16.0 + vec2(so.xz) - vec2(0.5);
+            ivec2 b = ivec2(floor(q));
+            vec2 w = q - vec2(b);
+            float acc = 0.0;
+            for (int k = 0; k < 4; k++) {
+                ivec2 o = b + ivec2(k & 1, k >> 1);
+                uint nv = FrostBuf(frostAddr).c[uint(o.x & 255) | (uint(o.y & 255) << 8)];
+                float val = (nv >> 8u) == (v >> 8u) ? float(nv & 255u) * (1.0 / 255.0) : f;
+                acc += val * ((k & 1) == 1 ? w.x : 1.0 - w.x) * ((k >> 1) == 1 ? w.y : 1.0 - w.y);
+            }
+            f = acc;
+        }
     }
     // flat far terrain has no texels to speak of: plain coverage
     if ((h.info & INFO_FLAT) != 0u) return vec4(0.91, 0.94, 0.98, n.y > 0.5 ? clamp((f - 0.2) * 1.3, 0.0, 1.0) : 0.0);
@@ -1023,7 +1055,7 @@ Material decodePbr(Hit h, vec3 alb) {
     m.ao = mix(1.0, nt.b, f1.y);
     if (frostAt(h).a > 0.2) {            // s-0686: covered texels are rough dielectric, not the block underneath
         m.metal = false;
-        m.f0 = vec3(0.04);
+        m.f0 = vec3(frostIcy(h) ? 0.04 : 7.0 / 255.0);     // 7/255 = the snow marker: pass_resolve glitters on it
         m.alpha = frostIcy(h) ? 0.02 : max(m.alpha, 0.45);     // ice is glossy, snow is not
         m.ns = h.n;
     }

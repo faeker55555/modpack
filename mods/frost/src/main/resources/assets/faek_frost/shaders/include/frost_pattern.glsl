@@ -60,7 +60,7 @@ vec4 faekFrost(ivec3 t, vec3 n, float f, int below, bool ice) {
     }
     if (snow > 0.5) {
         float shade = (grain - 0.5) * 0.05 + (mid - 0.5) * 0.08;
-        return vec4(clamp(vec3(0.91, 0.94, 0.98) + shade + spark, 0.0, 1.0), 1.0);
+        return vec4(clamp(vec3(0.86, 0.89, 0.94) + shade + spark, 0.0, 1.0), 1.0);
     }
     if (rime > 0.5) {
         bool crystal = vein > 1.0 - 0.45 * f;

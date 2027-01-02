@@ -1233,6 +1233,11 @@ private void queueNeighbours(long k) {
         p.causticStrength = RtConfig.CAUSTIC_STRENGTH.get().floatValue();
         p.snowSparkle = RtConfig.SNOW_SPARKLE.get().floatValue();
         FrostCompat.fill(p, camera.getPosition().x, camera.getPosition().y, camera.getPosition().z, partialTick);
+        if (p.frost != null && sky) {                                 // issue #18: a winter sun is weak, snow should not glare
+            float winter = Math.min(1f, p.frostFar * 1.5f);
+            for (int i = 0; i < 3; i++) p.lightColor[i] *= 1f - 0.3f * winter;
+            p.exposure *= 1f - 0.15f * winter;
+        }
         p.wetness = wetness(level, pos, rain);
         return p;
     }

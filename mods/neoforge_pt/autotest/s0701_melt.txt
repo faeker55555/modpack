@@ -1,0 +1,35 @@
+# s-0701: issues #17 #18 #19: gradual melting round a torch, temperatures in the HUD
+worldn tx_s0701b
+waitsec 3
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd gamerule doWeatherCycle false
+cmd weather clear
+dynres off
+cmd tp @s 1000.5 253 996.5 0 30
+waitsec 8
+cmd fill 992 248 996 1010 248 1012 grass_block
+cmd fill 992 249 996 1010 256 1012 air
+cmd fill 998 249 1002 999 249 1003 oak_slab
+cmd setblock 1001 249 1002 stone_brick_stairs[facing=south]
+rt on
+fx override on
+cmd frost set 1
+waitsec 6
+cmd frost auto
+cmd tp @s 1000.5 252 999.0 0 55
+waitsec 6
+shot a_cold
+cmd setblock 1000 249 1002 torch
+waitsec 3
+shot b_torch_3s
+waitsec 5
+shot c_torch_8s
+waitsec 15
+shot d_torch_23s
+cmd fill 1005 246 1004 1007 248 1006 lava
+cmd tp @s 1006.5 249.5 1002.8 0 55
+waitsec 5
+shot e_lava
+quit

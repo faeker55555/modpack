@@ -156,7 +156,7 @@ final class FrostShips {
             int x = BlockPos.getX(e.getKey()), z = BlockPos.getZ(e.getKey()), lx = x - minX, lz = z - minZ;
             if (lx >= SIDE || lz >= SIDE) continue;
             int heat = level.getBrightness(LightLayer.BLOCK, pos.set(x, e.getValue(), z));
-            float f = FrostField.forced >= 0f ? FrostField.forced : Temperature.frostFor(air + heat * 1.4f);
+            float f = FrostField.forced >= 0f ? FrostField.forced : Temperature.frostFor(air + heat * 2.2f);
             s.columns[lz * SIDE + lx] = (e.getValue() + 2048) << 8 | Math.round(f * 255f);
             s.sizeX = Math.max(s.sizeX, lx + 1);
             s.sizeZ = Math.max(s.sizeZ, lz + 1);

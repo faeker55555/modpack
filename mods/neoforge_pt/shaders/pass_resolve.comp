@@ -695,8 +695,8 @@ void main() {
             diffW = metal ? vec3(0.0) : (vec3(1.0) - Fr);
         }
         vec3 diffAlb = g.alb.rgb * diffW;
-        // s-0544 snow glitter: bright snow texels (F0 marker + albedo) catch the sun like ice crystals, one spark = one texel
         float spkS = uintBitsToFloat(fx.w);
+        // s-0544 snow glitter: bright snow texels (F0 marker + albedo) catch the sun like ice crystals, one spark = one texel
         if (spkS > 0.0 && pbr && !metal && dbg == 0u && vis > 0.0 && ((g.k.w >> 4u) & 15u) == 0u && g.pos.w < 110.0 && dot(Ng, L) > 0.0
             && abs(g.sp.r * 255.0 - SNOW_F0_BYTE) < 0.3 && max(lightCol.r, max(lightCol.g, lightCol.b)) > 0.004) {
             float bright = smoothstep(0.45, 0.7, min(g.alb.r, min(g.alb.g, g.alb.b)));
@@ -705,6 +705,11 @@ void main() {
                 vec3 sk = snowSparkle(g.k.x, Ng, L, V, f1.w);
                 spec += min(lightCol.rgb * sunTint * (vis * 11.0 * spkS * bright * near) * sk, vec3(40.0));
             }
+        }
+        // issue #21: snow crystals answer the carried light as well as the sun and moon
+        if (spkS > 0.0 && pbr && !metal && dbg == 0u && g.pos.w < 24.0 && abs(g.sp.r * 255.0 - SNOW_F0_BYTE) < 0.3
+            && held.r + held.g + held.b > 0.0 && dot(Ng, Lh) > 0.0) {
+            spec += min(held * (8.0 * spkS) * snowSparkle(g.k.x ^ 0x51u, Ng, Lh, V, f1.w), vec3(8.0));
         }
         localLight = E * ao + sunDiff + held;
         vec3 sssAdd = vec3(0.0);

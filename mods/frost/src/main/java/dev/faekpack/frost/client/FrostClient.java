@@ -27,6 +27,10 @@ public final class FrostClient {
         modBus.addListener(FrostClient::shaders);
         modBus.addListener(FrostClient::gui);
         NeoForge.EVENT_BUS.addListener(FrostClient::tick);
+        NeoForge.EVENT_BUS.addListener((net.neoforged.neoforge.client.event.RenderFrameEvent.Pre e) -> {
+            Minecraft mc = Minecraft.getInstance();
+            if (mc.level != null) FrostField.frame(mc.level.isRaining(), mc.isPaused());
+        });
         NeoForge.EVENT_BUS.addListener(FrostClient::commands);
         NeoForge.EVENT_BUS.addListener(FrostOverlay::render);
     }
@@ -54,7 +58,7 @@ public final class FrostClient {
         event.registerAboveAll(ResourceLocation.fromNamespaceAndPath(FrostMod.ID, "temperature"), (g, delta) -> {
             Minecraft mc = Minecraft.getInstance();
             if (!hud || mc.options.hideGui || mc.level == null || mc.player == null) return;
-            float t = Temperature.at(mc.level, mc.player.blockPosition());
+            float t = Temperature.felt(mc.level, mc.player.blockPosition());
             int colour = t < -8 ? 0xFF8FCBFF : t < 1 ? 0xFFD6ECFF : 0xFFFFC27A;
             g.drawString(mc.font, String.format(Locale.ROOT, "%+.0f °C", t), 6, g.guiHeight() - 14, colour, true);
         });
@@ -65,7 +69,7 @@ public final class FrostClient {
         event.getDispatcher().register(Commands.literal("frost")
             .then(Commands.literal("temp").executes(c -> {
                 Minecraft mc = Minecraft.getInstance();
-                float t = Temperature.at(mc.level, mc.player.blockPosition());
+                float t = Temperature.felt(mc.level, mc.player.blockPosition());
                 c.getSource().sendSuccess(() -> Component.literal(String.format(Locale.ROOT,
                     "%.1f °C, frost settles at %.0f%%", t, Temperature.frostFor(t) * 100)), false);
                 return 1;

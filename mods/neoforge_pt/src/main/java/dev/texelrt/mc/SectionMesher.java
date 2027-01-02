@@ -113,7 +113,9 @@ public final class SectionMesher {
                     ModelData data = model.getModelData(level, pos, st, level.getModelData(pos));
                     random.setSeed(st.getSeed(pos));
                     // one pass per render layer of the model, as vanilla does: composite models answer only for a named layer
-                    for (RenderType rt : model.getRenderTypes(st, random, data)) {
+                    // Snow! Real Magic's variants answer EVERY render type with all of their quads: asking each one stacked copies on one
+                    // another, one of them flagged as glass (black holes, grey tops on snowy slabs and stairs). Ask once, as cutout.
+                    for (RenderType rt : SnowCompat.isVariant(st) ? java.util.List.of(RenderType.cutoutMipped()) : model.getRenderTypes(st, random, data)) {
                     int info = st.getLightEmission(level, pos) & 15;
                     // s-0538: vanilla draws all of these layers with back-face culling and its models are made for it: a plant is two crossed planes with a front and a back
                     // quad on EXACTLY the same spot and mirrored textures. Without the flag a ray hits either one by chance and a texel turns into pixel noise.
@@ -155,7 +157,8 @@ public final class SectionMesher {
                             for (int pj = 0; pj < qi; pj++) {
                                 if (samePositions(quads.get(pj).getVertices(), q.getVertices())) layer++;
                             }
-                            float lift = layer * LAYER_LIFT;
+                            // Snow! Real Magic's own quads lie exactly on the block inside (a step's top); vanilla's draw order hides it
+                            float lift = (layer + (SnowCompat.isVariant(st) ? 1 : 0)) * LAYER_LIFT;
                             Direction qd = q.getDirection();
                             TextureAtlasSprite qs = q.getSprite();
                             int anim = qs == null ? 0 : AnimTextures.idOf(qs.contents().name());

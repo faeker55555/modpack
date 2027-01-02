@@ -25,6 +25,9 @@ public final class WorldSnow {
     private static final ModConfigSpec.BooleanValue ENABLED = BUILDER
         .comment("Snow in every biome: snowfall, frozen water and snow cover (places blocks in the world).")
         .define("wholeWorldSnow", true);
+    private static final ModConfigSpec.IntValue LAYERS = BUILDER
+        .comment("How many snow layers pile up while it snows (sets the snowAccumulationHeight game rule if it is still 1).")
+        .defineInRange("snowLayers", 3, 1, 8);
     static final ModConfigSpec SPEC = BUILDER.build();
 
     private static final int RADIUS = 8, CHUNKS_PER_TICK = 4;
@@ -48,6 +51,8 @@ public final class WorldSnow {
         for (ServerPlayer player : event.getServer().getPlayerList().getPlayers()) {
             ServerLevel level = player.serverLevel();
             if (!level.dimensionType().hasSkyLight() || level.dimensionType().ultraWarm()) continue;
+            var piling = level.getGameRules().getRule(net.minecraft.world.level.GameRules.RULE_SNOW_ACCUMULATION_HEIGHT);
+            if (piling.get() == 1 && LAYERS.get() > 1) piling.set(LAYERS.get(), event.getServer());
             Long2LongOpenHashMap done = DONE.computeIfAbsent(level, l -> new Long2LongOpenHashMap());
             ChunkPos at = player.chunkPosition();
             int budget = CHUNKS_PER_TICK;

@@ -42,7 +42,7 @@ public final class TexelRtMod {
     private final KeyMapping optionsKey = new KeyMapping("key.texelrt.options", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_F8, "key.categories.texelrt");
     private final KeyMapping resetCacheKey = new KeyMapping("key.texelrt.reset_cache", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_UNKNOWN, "key.categories.texelrt");
     private final KeyMapping captureKey = new KeyMapping("key.texelrt.capture", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_F7, "key.categories.texelrt");
-    private final KeyMapping recordKey = new KeyMapping("key.texelrt.record", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_F6, "key.categories.texelrt");
+    private final KeyMapping recordKey = new KeyMapping("key.texelrt.record_sequence", InputConstants.Type.KEYSYM, GLFW.GLFW_KEY_F4, "key.categories.texelrt");
 
     public TexelRtMod(IEventBus modBus, ModContainer container) {
         instance = controller;

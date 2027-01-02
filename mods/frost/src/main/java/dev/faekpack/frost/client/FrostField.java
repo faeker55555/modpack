@@ -16,6 +16,7 @@ public final class FrostField {
     static final int[] DATA = new int[65536];
     private static final long[] OWNER = new long[65536];
     private static final float[] AMOUNT = new float[65536];
+    private static final float[] TARGET = new float[65536];
     private static final int PER_TICK = 2048;              // a full sweep takes 32 ticks
     static volatile int version;
     static volatile float farFrost;
@@ -30,6 +31,8 @@ public final class FrostField {
 
     static void reset() {
         Arrays.fill(DATA, 0);
+        Arrays.fill(TARGET, 0f);
+        Arrays.fill(AMOUNT, 0f);
         Arrays.fill(OWNER, Long.MIN_VALUE);
         cursor = 0;
         farFrost = 0f;
@@ -37,6 +40,26 @@ public final class FrostField {
         farCount = 0;
         primed = false;
         version++;
+    }
+
+    private static long lastFrame;
+
+    /** Every rendered frame: columns move towards their target by elapsed time, so frost melts smoothly at any frame rate. */
+    static void frame(boolean snowing, boolean paused) {
+        long t = System.nanoTime();
+        float dt = lastFrame == 0 || paused ? 0f : Math.min(0.1f, (t - lastFrame) * 1e-9f);
+        lastFrame = t;
+        if (dt <= 0f) return;
+        float grow = dt * (snowing ? 0.03f : 0.015f), melt = dt * 0.05f;      // full cover in ~30..60 s, melted in ~20 s
+        boolean changed = false;
+        for (int i = 0; i < 65536; i++) {
+            float d = TARGET[i] - AMOUNT[i];
+            if (d == 0f || DATA[i] == 0) continue;
+            AMOUNT[i] = d > 0f ? Math.min(TARGET[i], AMOUNT[i] + grow) : Math.max(TARGET[i], AMOUNT[i] - melt);
+            int v = (DATA[i] & ~255) | Math.round(AMOUNT[i] * 255f);
+            if (v != DATA[i]) { DATA[i] = v; changed = true; }
+        }
+        if (changed) version++;
     }
 
     static int value(int x, int z) {
@@ -71,12 +94,8 @@ public final class FrostField {
                 if (OWNER[i] != key || forced >= 0f) {
                     OWNER[i] = key;
                     AMOUNT[i] = target;
-                } else {
-                    float d = target - AMOUNT[i];
-                    // per sweep (1.6 s): frost settles over about a minute (twice as fast in snowfall), heat melts it in seconds
-                    float step = d > 0 ? (snowing ? 0.06f : 0.03f) : 0.24f;
-                    AMOUNT[i] += Math.max(-step, Math.min(step, d));
                 }
+                TARGET[i] = target;                              // frame() walks AMOUNT there
                 DATA[i] = (top + 2048) << 8 | Math.round(AMOUNT[i] * 255f);
                 if ((i & 63) == 0) { farSum += AMOUNT[i]; farCount++; }
             }

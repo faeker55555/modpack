@@ -1,0 +1,47 @@
+# s-0701: modpack issues #13 #15 #16: grass, slabs, stairs, snow layers in the winter world
+worldn tx_s0701
+waitsec 3
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd gamerule doWeatherCycle false
+cmd weather clear
+gui off
+dynres off
+cmd tp @s 1000.5 253 996.5 0 30
+waitsec 10
+cmd fill 992 248 996 1010 248 1012 grass_block
+cmd fill 992 249 996 1010 256 1012 air
+cmd fill 992 249 996 1010 249 1012 snow
+cmd setblock 996 249 1002 oak_slab
+cmd setblock 998 249 1002 oak_stairs
+cmd setblock 999 249 1002 oak_slab[type=top]
+cmd setblock 1001 249 1002 stone_brick_stairs[facing=south]
+cmd setblock 1001 250 1003 oak_stairs
+cmd setblock 1001 249 1003 stone
+cmd setblock 1003 249 1002 short_grass
+cmd setblock 1004 249 1002 poppy
+cmd setblock 1003 249 1004 tall_grass[half=lower]
+cmd setblock 1003 250 1004 tall_grass[half=upper]
+cmd setblock 996 249 1005 oak_fence
+cmd setblock 997 249 1005 snow[layers=4]
+waitsec 25
+cmd frost set 1
+rt on
+fx override on
+cmd tp @s 998.5 250.6 999.6 0 35
+waitsec 10
+shot a_slabs
+cmd tp @s 1001.8 250.6 999.6 0 35
+waitsec 5
+shot b_stairs_grass
+cmd tp @s 1003.6 250.4 1000.6 0 35
+waitsec 5
+shot c_plants
+cmd frost set 0
+waitsec 2
+shot d_melt_2s
+cmd frost set 1
+waitsec 3
+cmd frost temp
+quit
