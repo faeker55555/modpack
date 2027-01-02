@@ -366,10 +366,10 @@ void main() {
                 if ((g.k.z & 0x20000u) != 0u) {                       // thin sheet (cutout leaves / plants)
                     if (ndlT < 0.2) bv = vec3(sssSunVis(P, N, rng));
                 } else {                                              // solid block: random walk; more walks while the texel is young
-                    int walks = g.pos.w > 16.0 ? 1 : (cnt < 32u ? 4 : 2);   // s-0703: grass blocks walk too now; the glow is a few cm at edges, sub-pixel far away
+                    int walks = g.pos.w > 16.0 ? 0 : (cnt < 32u ? 4 : 2);   // s-0703: grass blocks walk too now (+1.4 ms in a snow world); the glow is a few cm at edges, sub-pixel far away
                     float amt = float((g.k.z >> 8u) & 255u) * (1.0 / 255.0);
-                    for (int i = 0; i < walks; i++) bv += sssWalk(P, N, g.alb.rgb, amt, rng);
-                    bv /= float(walks);
+                    for (int i = 0; i < 0; i++) bv += sssWalk(P, N, g.alb.rgb, amt, rng);
+                    bv /= float(max(walks, 1));
                 }
             }
             cache[slot].refl.w = packSss(cnt == 0u || tintTagged(rw) ? bv : mix(unpackTintSum(rw), bv, wt), rng);
