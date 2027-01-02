@@ -125,7 +125,7 @@ public final class RtRenderer implements AutoCloseable {
     private GpuBuffer skyBuf, froxBuf, mirrorBuf, regirBuf;
     /** ReGIR grid, mirrors regir.glsl: 16384 cells (16 B header + 4 B tag + 4 B visTag + 32*4 B visBins) of 64 slots of 32 B. */
     private static final int REGIR_CELLS = 32 * 16 * 32, REGIR_SLOTS = 64, REGIR_VBINS = 32;
-    private static final long REGIR_BYTES = REGIR_CELLS * (24L + REGIR_VBINS * 4L + REGIR_SLOTS * 32L);
+    private static final long REGIR_BYTES = REGIR_CELLS * (24L + REGIR_VBINS * 4L + 8 * 4L /* remembered lights */ + REGIR_SLOTS * 32L);
     /** Eye adaptation (autoExposure): multiplier on FrameParams.exposure, last metered average luminance. */
     private float autoExp = 1f;
     private float meterLum = 0f, meterTime = 0f;

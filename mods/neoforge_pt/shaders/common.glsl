@@ -1182,6 +1182,7 @@ vec3 emittedRadiance(uint info, uint tint, vec2 uv, out bool opaque) {
 
 // Picks an emissive triangle from the light CDF and a uniform point on it.
 // pdfW = solid-angle density of the whole procedure (selection * area sampling).
+float g_lampPl = -1.0;   // s-0697: set by sampleLight() for torch-like lights: the MIS density that replaces pdfW
 bool sampleLight(vec3 P, inout uint rng, out vec3 wi, out float dist, out vec3 Le, out float pdfW) {
     wi = vec3(0.0, 1.0, 0.0); dist = 1.0; Le = vec3(0.0); pdfW = 1.0;
     uint n = lhead.x;
@@ -1212,6 +1213,7 @@ bool sampleLight(vec3 P, inout uint rng, out vec3 wi, out float dist, out vec3 L
     float cosL = abs(dot(cn, wi)) / cl;
     if (cosL < 1e-3) return false;
     pdfW = (pSel / (0.5 * cl)) * d2 / cosL;
+    g_lampPl = (infoBits & INFO_CUTOUT) != 0u ? d2 / cosL : -1.0;
     vec2 uv = uvA.xy * (1.0 - bu - bv) + uvA.zw * bu + uvB.xy * bv;
     bool opaque;
     Le = emittedRadiance(infoBits, tintBits, uv, opaque);
@@ -1240,12 +1242,19 @@ vec3 lightNEE(vec3 P, vec3 N, inout uint rng) {
     if (occluded(o, wi, dist * 0.998 - 0.01)) return vec3(0.0);
     float pb = cosV / PI;
     float pk = pdfW * regirMisK();
+    if (regirOn() && float(REGIR_LAMP_MIS) > 0.0 && g_lampPl >= 0.0) pk = float(REGIR_LAMP_MIS) * g_lampPl;
     float wl = pk * pk / (pk * pk + pb * pb);      // power heuristic against cosine sampling
     return Le * (cosV / pdfW * wl);
 }
 
 // Weight of a cosine-sampled ray that hit an emissive triangle (counterpart of lightNEE's wl).
 float bsdfHitWeight(Hit h, vec3 dir, float pb) {
+    // torch-like lights: a fixed density, also while the list is capped (NEE applies its half of the weight there too)
+    if (h.lw > 0.0 && regirOn() && float(REGIR_LAMP_MIS) > 0.0 && (h.info & INFO_CUTOUT) != 0u) {
+        float c = abs(dot(h.n, dir));
+        float pn = float(REGIR_LAMP_MIS) * h.t * h.t / max(c, 1e-4);
+        return pb * pb / (pb * pb + pn * pn);
+    }
     if (h.lw <= 0.0 || !lightMisActive()) return 1.0;
     float W = uintBitsToFloat(lhead.y);
     float cosL = abs(dot(h.n, dir));

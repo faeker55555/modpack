@@ -3,6 +3,10 @@
 #define TRACE_1D
 #include "common.glsl"
 
+#ifndef REGIR_CUTOUT_TARGET
+#define REGIR_CUTOUT_TARGET 1
+#endif
+
 // Fills the ReGIR light grid (regir.glsl): one invocation per slot, only cells queried in the last 2 frames. No rays.
 layout(local_size_x = 64) in;
 
@@ -17,6 +21,7 @@ void main() {
     uint vtag = rgTag(c, 0u) | 1u;
     bool resetVis = visOn && (rgvt[idx] != vtag);
     if (visOn) {
+        if (resetVis && s < RG_GOODS) rgg[idx * RG_GOODS + s] = 0u;
         if (s < RG_VBINS) {
             if (resetVis) {
                 rgv[idx * RG_VBINS + s] = 0u;
@@ -38,7 +43,7 @@ void main() {
     float wsum = 0.0, selT = 0.0, selPdf = 0.0;
     vec3 selQ = vec3(0.0), selN = vec3(0.0, 1.0, 0.0);
     vec2 selUv = vec2(0.0);
-    uint selTint = 0u, selInfo = 0u;
+    uint selTint = 0u, selInfo = 0u, selLi = 0u;
     for (int i = 0; i < REGIR_M; i++) {
         float u = (float(i) + rnd(rng)) / float(REGIR_M);          // stratified over the CDF
         uint lo = 0u, hi = n - 1u;
@@ -63,14 +68,32 @@ void main() {
         // conservative: a point of the (jittered) cell is at most 7 blocks from the centre, so nothing that could light it gets target 0
         if (one && dot(nL, d) < -7.0) continue;
         vec3 tc = vec3(float((b.w >> 16) & 255u), float((b.w >> 8) & 255u), float(b.w & 255u)) * (1.0 / 255.0);
-        float t = max(float(cc.w & 15u), 1.0) * max(dot(tc, vec3(0.3, 0.5, 0.2)), 0.05) / max(dot(d, d), 0.5 * RG_CELL * RG_CELL);
+        float power = max(float(cc.w & 15u), 1.0) * max(dot(tc, vec3(0.3, 0.5, 0.2)), 0.05);
+#if REGIR_CUTOUT_TARGET
+        // s-0697 (u-0521): a torch is mostly transparent planes. Look at the texel NOW, so a transparent pick cannot win the reservoir and leave it empty,
+        // and a dark stick loses against the flame. The target is arbitrary in RIS (zero only where nothing is emitted), so this stays unbiased.
+        if ((cc.w & INFO_CUTOUT) != 0u) {
+            uvec4 uA = lt[5u * lo + 3u], uB = lt[5u * lo + 4u];
+            vec2 uv = uintBitsToFloat(uA.xy) * (1.0 - bu - bv) + uintBitsToFloat(uA.zw) * bu + uintBitsToFloat(uB.xy) * bv;
+            bool op;
+            vec3 E = emittedRadiance(cc.w, b.w, uv, op);
+            if (!op) continue;
+            power = 15.0 * dot(E, vec3(0.3, 0.5, 0.2)) / max(f0.y, 1e-3);
+            if (!(power > 0.0)) continue;
+#if REGIR_GOOD
+            // torch-like light within its reach (Minecraft block light: <= 15): propose it to the cell's remembered set right away (free slot only; rays decide the rest)
+            if (visOn && dot(d, d) < 256.0 && rgg[idx * RG_GOODS + lo % RG_GOODS] == 0u) rgg[idx * RG_GOODS + lo % RG_GOODS] = lo + 1u;
+#endif
+        }
+#endif
+        float t = power / max(dot(d, d), 0.5 * RG_CELL * RG_CELL);
         if (visOn && !resetVis) t *= rgVisPrior(idx, q - centre);
         float pdfA = pSel / (0.5 * cl);
         float w = t / pdfA;
         wsum += w;
         if (rnd(rng) * wsum < w) {
             uvec4 uvA = lt[5u * lo + 3u], uvB = lt[5u * lo + 4u];
-            selQ = q; selN = nL; selT = t; selPdf = pdfA; selTint = b.w; selInfo = cc.w;
+            selQ = q; selN = nL; selT = t; selPdf = pdfA; selTint = b.w; selInfo = cc.w; selLi = lo;
             selUv = uintBitsToFloat(uvA.xy) * (1.0 - bu - bv) + uintBitsToFloat(uvA.zw) * bu + uintBitsToFloat(uvB.xy) * bv;
         }
     }
@@ -82,7 +105,7 @@ void main() {
             float W = wsum / (float(REGIR_M) * selT);
             ra = uvec4(floatBitsToUint(selQ), floatBitsToUint(W));
             bool one = REGIR_ONESIDED != 0 && (selInfo & INFO_CUTOUT) == 0u;
-            rb = uvec4(packRGB9E5(Le), octEnc32(selN), floatBitsToUint(selPdf), one ? 1u : 0u);
+            rb = uvec4(packRGB9E5(Le), octEnc32(selN), floatBitsToUint(selPdf), (selLi << 1) | (one ? 1u : 0u));
         }
     }
     rgs[2u * gid] = ra;
