@@ -37,6 +37,16 @@ import org.joml.Matrix4fStack;
  * mode and with fullOverride alike. All of them are plain texel quads drawn by vanilla's own code: mods that add particles or draw their own outline keep working.
  */
 public final class OverlayPass {
+    /** s-0704: snow is traced as lit flakes (pass_resolve) instead of vanilla's sheets; -Dtexelrt.litSnow=false turns it off. */
+    static final boolean LIT_SNOW = !"false".equals(System.getProperty("texelrt.litSnow"));
+
+    /** Snowfall at the camera 0..1, 0 when it rains or the weather is clear. */
+    static float snowfall(ClientLevel level, Vec3 cam, float partial) {
+        BlockPos at = BlockPos.containing(cam);
+        boolean snow = level.getBiome(at).value().getPrecipitationAt(at) == net.minecraft.world.level.biome.Biome.Precipitation.SNOW;
+        return LIT_SNOW && snow ? level.getRainLevel(partial) : 0f;
+    }
+
     /**
      * Camera of one traced frame. With pipelining the image on screen was traced one game frame ago; drawing the overlay with that frame's matrices keeps both glued
      * together while the player turns. {@code proj} contains view bobbing and every FOV effect, like vanilla's.
@@ -77,7 +87,7 @@ public final class OverlayPass {
                 BlockPos at = BlockPos.containing(cam);
                 boolean snow = level.getBiome(at).value().getPrecipitationAt(at) == net.minecraft.world.level.biome.Biome.Precipitation.SNOW;
                 if (!snow) RenderSystem.setShaderColor(1f, 0.90f, 0.50f, 0.62f);
-                lr.texelrt$snowAndRain(light, partial, cam.x, cam.y, cam.z);
+                if (!snow || !LIT_SNOW) lr.texelrt$snowAndRain(light, partial, cam.x, cam.y, cam.z);
                 RenderSystem.setShaderColor(1f, 1f, 1f, 1f);
                 lr.texelrt$worldBorder(camera);
             });

@@ -215,12 +215,14 @@ final class FrostOverlay {
                 int v = FrostField.value(x, z);
                 if (v == 0) continue;
                 int top = (v >>> 8) - 2048;
+                leaves(out, level, x, z, lx, lz, top, v & 255);
                 pos.set(x, top - 1, z);
                 BlockState state = level.getBlockState(pos);
                 // a thin snow layer lies on top without blocking motion: it is the visible surface then
                 BlockState above = level.getBlockState(air.set(x, top, z));
                 boolean snowed = above.getBlock() instanceof net.minecraft.world.level.block.SnowLayerBlock;
-                if (!snowed && (v & 255) > 5 && state.getFluidState().isEmpty()) {
+                boolean leafTop = state.getBlock() instanceof net.minecraft.world.level.block.LeavesBlock;
+                if (!snowed && !leafTop && (v & 255) > 5 && state.getFluidState().isEmpty()) {
                     int light = LevelRenderer.getLightColor(level, air);
                     for (AABB b : state.getShape(level, pos).toAabbs()) face(out, level, Direction.UP, b, lx, top - 1, lz, v & 255, light, top, FrostSurface.icy(state));
                 }
@@ -250,7 +252,27 @@ final class FrostOverlay {
         VertexBuffer.unbind();
     }
 
+    /** s-0704: whole canopies go white: every open face of the leaf blocks in the top of the column. */
+    private static void leaves(BufferBuilder out, ClientLevel level, int x, int z, int lx, int lz, int top, int frost) {
+        if (frost <= 12) return;
+        BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos(), next = new BlockPos.MutableBlockPos();
+        for (int y = top - 1; y >= top - 12; y--) {
+            BlockState state = level.getBlockState(pos.set(x, y, z));
+            if (!(state.getBlock() instanceof net.minecraft.world.level.block.LeavesBlock)) continue;
+            for (Direction dir : Direction.values()) {
+                BlockState there = level.getBlockState(next.setWithOffset(pos, dir));
+                if (there.getBlock() instanceof net.minecraft.world.level.block.LeavesBlock || there.isSolidRender(level, next)) continue;
+                for (AABB b : state.getShape(level, pos).toAabbs())
+                    face(out, level, dir, b, lx, y, lz, frost, LevelRenderer.getLightColor(level, next), top, false, true);
+            }
+        }
+    }
+
     private static void face(BufferBuilder out, ClientLevel level, Direction dir, AABB b, int x, int y, int z, int frost, int light, int wallTop, boolean icy) {
+        face(out, level, dir, b, x, y, z, frost, light, wallTop, icy, false);
+    }
+
+    private static void face(BufferBuilder out, ClientLevel level, Direction dir, AABB b, int x, int y, int z, int frost, int light, int wallTop, boolean icy, boolean leaf) {
         float x0 = (float) (x + b.minX), x1 = (float) (x + b.maxX);
         float y0 = (float) (y + b.minY), y1 = (float) (y + b.maxY);
         float z0 = (float) (z + b.minZ), z1 = (float) (z + b.maxZ);
@@ -262,12 +284,12 @@ final class FrostOverlay {
             case SOUTH -> new float[][]{{x0, y1, z1 + e}, {x0, y0, z1 + e}, {x1, y0, z1 + e}, {x1, y1, z1 + e}};
             case WEST -> new float[][]{{x0 - e, y1, z0}, {x0 - e, y0, z0}, {x0 - e, y0, z1}, {x0 - e, y1, z1}};
             case EAST -> new float[][]{{x1 + e, y1, z1}, {x1 + e, y0, z1}, {x1 + e, y0, z0}, {x1 + e, y1, z0}};
-            default -> null;
+            case DOWN -> new float[][]{{x0, y0 - e, z0}, {x1, y0 - e, z0}, {x1, y0 - e, z1}, {x0, y0 - e, z1}};
         };
         if (q == null) return;
         for (float[] p : q) {
             out.addVertex(p[0], p[1], p[2])
-                .setColor(shade, icy ? 255 : 0, shade, frost)
+                .setColor(shade, leaf ? 128 : icy ? 255 : 0, shade, frost)
                 .setUv(wallTop, 0f)
                 .setLight(light)
                 .setNormal(dir.getStepX(), dir.getStepY(), dir.getStepZ());

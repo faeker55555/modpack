@@ -119,7 +119,8 @@ public final class SectionMesher {
                     // Snow! Real Magic's variants answer EVERY render type with all of their quads: asking each one stacked copies on one
                     // another, one of them flagged as glass (black holes, grey tops on snowy slabs and stairs). Ask once, as cutout.
                     for (RenderType rt : SnowCompat.isVariant(st) ? java.util.List.of(RenderType.cutoutMipped()) : model.getRenderTypes(st, random, data)) {
-                    int info = st.getLightEmission(level, pos) & 15;
+                    // s-0704 (#25): a tank's light belongs to the fluid inside, not to its walls (HeldLight.fillTanks lights the room)
+                    int info = HeldLight.isTank(st) ? 0 : st.getLightEmission(level, pos) & 15;
                     // s-0538: vanilla draws all of these layers with back-face culling and its models are made for it: a plant is two crossed planes with a front and a back
                     // quad on EXACTLY the same spot and mirrored textures. Without the flag a ray hits either one by chance and a texel turns into pixel noise.
                     // s-0641: mirror ice is meshed as opaque geometry: specular path, no any-hit, no refraction walk
@@ -134,6 +135,8 @@ public final class SectionMesher {
                     }
                     // s-0703 (#22): grass blocks and snow-covered variants are drawn cutout, but light must not treat them like a leaf
                     if ((info & GeometryService.INFO_CUTOUT) != 0 && hasBody(level, pos, st)) info |= GeometryService.INFO_BODY;
+                    if (st.getBlock() instanceof LeavesBlock) info |= GeometryService.INFO_LEAVES;
+                    if (st.is(BlockTags.ICE)) info |= GeometryService.INFO_ICEBLOCK;
                     long seed = st.getSeed(pos);
                     boolean leaf = st.getBlock() instanceof LeavesBlock;
                     for (int di = -1; di < DIRS.length; di++) {

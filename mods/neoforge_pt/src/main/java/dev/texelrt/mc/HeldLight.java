@@ -94,9 +94,49 @@ final class HeldLight {
             p.itemPos[i + 1] = (float) (at.y + 0.35 - p.camY);
             p.itemPos[i + 2] = (float) (at.z - p.camZ);
             p.itemPos[i + 3] = 5f + g.level * 1.1f;
+            p.itemColor[i + 3] = 0f;
             p.itemColor[i] = g.r * s;
             p.itemColor[i + 1] = g.g * s;
             p.itemColor[i + 2] = g.b * s;
+        }
+    }
+
+    static boolean isTank(net.minecraft.world.level.block.state.BlockState st) {
+        var id = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(st.getBlock());
+        return id.getNamespace().equals("create") && id.getPath().endsWith("fluid_tank");
+    }
+
+    /** s-0704 (#25): lit fluid tanks become steady point lamps in the slots dropped items leave free. */
+    void fillTanks(ClientLevel level, FrameParams p, float strength) {
+        if (strength <= 0f) return;
+        var cam = new net.minecraft.world.phys.Vec3(p.camX, p.camY, p.camZ);
+        List<net.minecraft.core.BlockPos> found = new ArrayList<>();
+        int cx = net.minecraft.util.Mth.floor(p.camX) >> 4, cz = net.minecraft.util.Mth.floor(p.camZ) >> 4;
+        for (int x = cx - 3; x <= cx + 3; x++) for (int z = cz - 3; z <= cz + 3; z++) {
+            var chunk = level.getChunkSource().getChunkNow(x, z);
+            if (chunk == null) continue;
+            for (var be : chunk.getBlockEntities().values()) {
+                var at = be.getBlockPos();
+                var st = be.getBlockState();
+                if (isTank(st) && st.getLightEmission(level, at) > 0) found.add(at);
+            }
+        }
+        found.sort(Comparator.comparingDouble(b -> b.getCenter().distanceToSqr(cam)));
+        List<net.minecraft.core.BlockPos> used = new ArrayList<>();
+        for (var b : found) {
+            if (p.itemLights >= 8) break;
+            if (used.stream().anyMatch(u -> u.distSqr(b) < 5)) continue;       // one lamp for a cluster of tank blocks
+            used.add(b);
+            int lv = level.getBlockState(b).getLightEmission(level, b), i = p.itemLights++ * 4;
+            float l = lv / 15f, s = 7.5f * l * l * strength;
+            p.itemPos[i] = (float) (b.getX() + 0.5 - p.camX);
+            p.itemPos[i + 1] = (float) (b.getY() + 0.5 - p.camY);
+            p.itemPos[i + 2] = (float) (b.getZ() + 0.5 - p.camZ);
+            p.itemPos[i + 3] = 5f + lv * 1.1f;
+            p.itemColor[i] = s;
+            p.itemColor[i + 1] = 0.62f * s;
+            p.itemColor[i + 2] = 0.30f * s;
+            p.itemColor[i + 3] = 0.9f;                 // shadow rays stop short of the tank itself
         }
     }
 

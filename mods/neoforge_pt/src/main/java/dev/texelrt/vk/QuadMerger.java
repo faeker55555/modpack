@@ -88,7 +88,7 @@ final class QuadMerger {
     /** The quad (two triangles) at {@code at} as a mergeable unit block face, or null. */
     private static Face face(ByteBuffer b, int at, int atlasW, int atlasH, float[] p) {
         int tint = b.getInt(at + 20), info = b.getInt(at + 24);
-        if ((info & KEEP) != 0 || (info >>> 16) != 0) return null;
+        if ((info & KEEP) != 0 || (info >>> 16 & ~(dev.texelrt.geom.GeometryService.INFO_ICEBLOCK >>> 16)) != 0) return null;
         float x0 = Float.MAX_VALUE, y0 = x0, z0 = x0, s0 = x0, t0 = x0, x1 = -x0, y1 = -x0, z1 = -x0, s1 = -x0, t1 = -x0;
         for (int k = 0; k < 6; k++) {
             int o = at + k * V;

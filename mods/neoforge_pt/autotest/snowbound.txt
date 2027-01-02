@@ -1,0 +1,66 @@
+# s-0704: the Snowbound world type: biomes, white leaves, ice, icicles, path traced snowfall by a lantern
+worlds tx_snowbound_s0704
+waitsec 5
+cmd gamemode spectator
+cmd time set noon
+cmd gamerule doDaylightCycle false
+cmd gamerule doWeatherCycle false
+cmd weather clear
+gui off
+dynres off
+rt on
+fx override on
+cmd locate biome minecraft:frozen_river
+cmd locate biome minecraft:snowy_taiga
+cmd locate biome minecraft:desert
+cmd locate biome minecraft:lush_caves
+cmd locate biome minecraft:deep_dark
+cmd locate biome minecraft:dripstone_caves
+cmd tp @s 1000.5 260 996.5
+waitsec 15
+cmd fill 985 249 985 1015 249 1015 stone_bricks
+cmd fill 985 250 985 1015 270 1015 air
+cmd fill 988 249 1003 996 249 1012 ice
+cmd fill 1004 249 1003 1012 249 1012 packed_ice
+cmd fill 996 250 1010 1004 255 1010 packed_ice
+cmd fill 997 256 1009 1003 256 1011 blue_ice
+cmd fill 989 250 1004 992 253 1007 spruce_leaves[persistent=true]
+cmd fill 1008 250 1004 1011 253 1007 oak_leaves[persistent=true]
+cmd tp @s 1000.5 255 992.5 0 22
+cmd frost set 1
+waitsec 20
+shot a_day
+cmd tp @s 996.5 252 999.5 20 12
+waitsec 6
+shot b_ice_leaves
+cmd time set midnight
+cmd setblock 998 250 1001 lantern
+cmd setblock 1004 250 1001 soul_lantern
+cmd weather rain 100000
+waitsec 25
+cmd tp @s 1001.0 252.5 994.5 0 8
+waitsec 12
+shot c_night_snow
+waitsec 1
+shot d_night_snow2
+cmd time set noon
+waitsec 10
+shot e_day_snow
+cmd weather clear
+cmd time set midnight
+cmd fill 985 250 985 1015 270 1015 air
+cmd fill 996 250 1000 1004 254 1008 stone hollow
+cmd fill 997 251 1000 1003 253 1000 air
+cmd setblock 1000 251 1005 create:fluid_tank{TankContent:{Fluid:{id:"minecraft:lava",amount:8000}},Size:1,Height:1}
+cmd tp @s 1000.5 251 1000.8 0 10
+waitsec 12
+shot f_tank
+log cmd-give-test
+cmd give @s minecraft:cactus 1
+cmd recipe give @s faek_frost:green_dye_from_needles
+cmd recipe give @s faek_frost:red_sand_from_sand
+cmd loot spawn 1000 251 1000 loot faek_frost:glacier/plants
+cmd loot spawn 1000 251 1000 loot faek_frost:glacier/exotic
+cmd loot spawn 1000 251 1000 loot faek_frost:glacier/ancient
+waitsec 3
+quit

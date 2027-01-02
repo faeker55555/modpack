@@ -237,6 +237,9 @@ vec3 traceDielectric(vec3 camD, float tSolid, vec3 solidCol, uint solidKey, vec3
                 gSig = vec3(0.26, 0.10, 0.05);
                 // frost: part of what you see is the ice itself, most along the pale streaks of its own texture
                 float frost = clamp(a * (0.45 + 2.2 * max(dot(tex.rgb, vec3(0.2126, 0.7152, 0.0722)) - 0.64, 0.0)), 0.0, 0.85);
+                vec3 ic = faekIce(iceTexel(th));               // s-0704: same cracks and drifts as opaque ice
+                frost = max(frost, ic.y * 0.55);
+                if (th.n.y > 0.5 && (frostOn & 1u) != 0u && ic.z > 0.01) { frost = max(frost, ic.z * 0.92); alb = mix(alb, vec3(0.80, 0.84, 0.90), ic.z); }
                 L += T * alb * light * frost;
                 T *= 1.0 - frost;
             } else if (clearG) {
@@ -577,6 +580,92 @@ vec3 snowSparkle(uint key, vec3 Ng, vec3 L, vec3 V, float t) {
     return acc;
 }
 
+#ifndef TRANSL_PASS
+// s-0704: falling snow as part of the traced world. One flake at most per 1-block cell of a lattice that sinks and drifts;
+// each flake is lit where it is (sky, sun and a sampled block light, all with shadow rays), averaged per flake in the
+// fog cell table so the light does not flicker. Lantern light therefore tints and brightens the snow around it.
+uint flakeHash(ivec3 c) {
+    uint h = uint(c.x) * 0x8DA6B343u ^ uint(c.y) * 0xD8163841u ^ uint(c.z) * 0xCB1AB31Fu;
+    h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12; h *= 0x297A2D39u; h ^= h >> 15;
+    return h;
+}
+vec3 snowFlakes(vec3 col, vec3 d, float tSurf, uint rng) {
+    float amount = float((frostOn >> 8u) & 255u) / 255.0;
+    if (amount <= 0.0) return col;
+    float tmax = min(tSurf, 28.0);
+    vec2 drift = vec2(f1.w * 0.35, f1.w * 0.15);
+    float fall = f1.w * 1.15;
+    vec3 scroll = vec3(drift.x, fall, drift.y);
+    vec3 o = f3.xyz + fract(scroll);
+    ivec3 base = ivec3(int(u2.z) & 0xFFFF, int(f3.w), int(u2.w) & 0xFFFF) + ivec3(floor(scroll));
+    ivec3 c = ivec3(floor(o));
+    ivec3 stp = ivec3(sign(d));
+    vec3 inv = 1.0 / max(abs(d), vec3(1e-5));
+    vec3 next = vec3(d.x > 0.0 ? float(c.x + 1) - o.x : o.x - float(c.x), d.y > 0.0 ? float(c.y + 1) - o.y : o.y - float(c.y),
+                     d.z > 0.0 ? float(c.z + 1) - o.z : o.z - float(c.z)) * inv;
+    float pixel = 2.0 * view.x / view.w;                 // angle of one pixel
+    float T = 1.0, t = 0.0;
+    vec3 acc = vec3(0.0);
+    for (int i = 0; i < 56 && t < tmax && T > 0.15; i++) {
+        uint h = flakeHash(base + c);
+        if (float(h & 1023u) < amount * 700.0) {
+            uint s = h;
+            vec3 r = vec3(rnd(s), rnd(s), rnd(s));
+            vec3 pos = vec3(c) + 0.2 + 0.6 * r;
+            pos.xz += 0.12 * sin(vec2(f1.w * 1.3, f1.w * 1.1) + r.zx * 6.2831853);
+            vec3 rel = pos - o;                          // camera relative
+            float along = dot(rel, d);
+            if (along > 0.5 && along < tmax) {
+                vec3 off = rel - d * along;
+                float size = 0.012 + 0.014 * rnd(s);
+                float rad = max(size, along * pixel * 0.75);
+                float edge = max(abs(dot(off, camRight.xyz)), abs(dot(off, camUp.xyz)));    // square, like a texel
+                if (edge < rad) {
+                    uint nh = flakeHash(ivec3(int(h), 9, 704)), ni = nh & FOG_MASK, nk = nh | 1u;
+                    FogCell cur = fog[ni];
+                    bool valid = cur.key == nk && (u0.x - cur.stamp) < 30u;
+                    if (!valid || rnd(rng) < 0.12) {
+                        float open = occluded(rel, vec3(0.0, 1.0, 0.0), 96.0) ? 0.0 : 1.0;     // no snow under a roof
+                        float sun = 0.0;
+                        if (open > 0.0 && lightDir.y > 0.0 && max(lightCol.r, lightCol.g) > 0.002) sun = occluded(rel, lightDir.xyz, 512.0) ? 0.0 : 1.0;
+                        vec3 Ls = vec3(0.0);
+                        if (open > 0.0 && lhead.x > 0u) {
+                            // resampled: the list favours large far lights (lava caves); pick by what arrives HERE, then one shadow ray
+                            float sum = 0.0, best = 0.0, bd = 1.0;
+                            vec3 bx = vec3(0.0), bw = vec3(0.0, 1.0, 0.0);
+                            for (int k = 0; k < 24; k++) {
+                                vec3 wi, Le;
+                                float dist, pdfW;
+                                if (!sampleLight(rel, rng, wi, dist, Le, pdfW)) continue;
+                                vec3 x = Le / pdfW;
+                                float w = max(max(x.r, x.g), x.b);
+                                sum += w;
+                                if (w > 0.0 && rnd(rng) * sum < w) { best = w; bx = x; bw = wi; bd = dist; }
+                            }
+                            if (best > 0.0 && !occluded(rel, bw, max(bd * 0.998 - 0.01, 0.001))) Ls = bx / best * min(sum / 24.0, 12.0) * 0.45;
+                        }
+                        float a = valid ? max(1.0 / (cur.lt.w + 1.0), 1.0 / 24.0) : 0.35;     // a lucky first sample must not flash
+                        cur.lt = vec4(valid ? mix(cur.lt.rgb, Ls, a) : Ls, valid ? min(cur.lt.w + 1.0, 24.0) : 1.0);
+                        cur.sun = sun; cur.open = open; cur.key = nk; cur.stamp = u0.x;
+                        fog[ni] = cur;
+                    }
+                    if (cur.open > 0.5) {
+                        vec3 light = skyRadiance(vec3(0.0, 1.0, 0.0)) * 1.1 + vec3(0.012, 0.015, 0.022) + lightCol.rgb * (0.3 * cur.sun) + cur.lt.rgb;
+                        float a = 0.85 * min(1.0, size / rad) * (1.0 - smoothstep(20.0, 28.0, along)) * smoothstep(0.5, 3.0, along);
+                        acc += T * a * 0.85 * light;
+                        T *= 1.0 - a;
+                    }
+                }
+            }
+        }
+        if (next.x < next.y && next.x < next.z) { t = next.x; next.x += inv.x; c.x += stp.x; }
+        else if (next.y < next.z) { t = next.y; next.y += inv.y; c.y += stp.y; }
+        else { t = next.z; next.z += inv.z; c.z += stp.z; }
+    }
+    return col * T + acc;
+}
+#endif
+
 #ifdef TRANSL_PASS
 // Indirect over tlist: one pixel per water / glass texel that is due (found by pass_translist, or asked for by last frame's resolve).
 void main() {
@@ -825,6 +914,9 @@ void main() {
             if (x > 0.0) col = mix(col, skyRadiance(d), x * x * (3.0 - 2.0 * x));
         }
     }
+
+    if (dbg == 0u && u1.w == 0u && (u2.x & 4u) == 0u)            // s-0704
+        col = snowFlakes(col, d, ((g.k.z & 1u) != 0u) ? fogDist : 28.0, pcg(idx ^ (u0.x * 0x27D4EB2Fu)));
 
     if (dbg >= 1u && dbg <= 4u || dbg == 6u || dbg == 7u || dbg == 8u || dbg == 11u) {
         col = pow(clamp(col, 0.0, 1.0), vec3(1.0 / 2.2));

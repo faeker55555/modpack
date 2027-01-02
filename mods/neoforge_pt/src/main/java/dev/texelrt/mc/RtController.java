@@ -1228,11 +1228,13 @@ private void queueNeighbours(long k) {
         else heldLight.level = 0;
         p.itemLights = 0;
         if (RtConfig.HELD_LIGHT.get()) heldLight.fillDropped(mc, level, mc.getTimer().getGameTimeDeltaPartialTick(false), p, RtConfig.HELD_STRENGTH.get().floatValue());
+        heldLight.fillTanks(level, p, 1f);
         p.sunFilter = sky && RtConfig.SUN_FILTER.get();
         p.caustics = sky && RtConfig.CAUSTICS.get();
         p.causticStrength = RtConfig.CAUSTIC_STRENGTH.get().floatValue();
         p.snowSparkle = RtConfig.SNOW_SPARKLE.get().floatValue();
         FrostCompat.fill(p, camera.getPosition().x, camera.getPosition().y, camera.getPosition().z, partialTick);
+        p.snowfall = RtConfig.WORLD_OVERLAY.get() ? OverlayPass.snowfall(level, camera.getPosition(), partialTick) : 0f;
         if (p.frost != null && sky) {                                 // issue #18: a winter sun is weak, snow should not glare
             float winter = Math.min(1f, p.frostFar * 1.5f);
             for (int i = 0; i < 3; i++) p.lightColor[i] *= 1f - 0.3f * winter;

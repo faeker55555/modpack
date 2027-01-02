@@ -39,6 +39,8 @@ public final class GeometryService implements AutoCloseable {
     public static final int INFO_SELF = 0x40;
     /** s-0703 (#22): cutout-layer face of a block that has a body (grass block, snow variants): alpha tested, but NOT a thin sheet for subsurface scattering. */
     public static final int INFO_BODY = 0x100000;
+    /** s-0704: a leaf block (goes white in the snow) and an ice block (structure inside, drifts on top). */
+    public static final int INFO_LEAVES = 0x200000, INFO_ICEBLOCK = 0x400000;
 
     public record Meshed(int job, int sx, int sy, int sz, int nOpaque, int nCutout, int bvhNodes, int bvhDepth,
                          float[] bmin, float[] bmax, int micros, int degenerate, int duplicate, ByteBuffer verts) {}

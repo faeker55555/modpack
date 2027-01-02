@@ -267,6 +267,17 @@ public final class AutoTest {
                 creating = true;
                 return false;
             }
+            case "worlds" -> {     // s-0704: a Snowbound world (faek_frost), seed 1234
+                if (!(mc.screen instanceof TitleScreen) && mc.level == null) { pc--; wait = 20; return false; }
+                String name = arg.isEmpty() ? "tx_snow_" + System.currentTimeMillis() : arg.trim();
+                LevelSettings ls = new LevelSettings(name, GameType.CREATIVE, false, Difficulty.PEACEFUL, true, new GameRules(), WorldDataConfiguration.DEFAULT);
+                var preset = net.minecraft.resources.ResourceKey.create(Registries.WORLD_PRESET, net.minecraft.resources.ResourceLocation.fromNamespaceAndPath("faek_frost", "snowbound"));
+                LOG.info("AUTOTEST creating snowbound world {}", name);
+                mc.createWorldOpenFlows().createFreshLevel(name, ls, new WorldOptions(1234L, true, false),
+                    ra -> ra.registryOrThrow(Registries.WORLD_PRESET).getHolderOrThrow(preset).value().createWorldDimensions(), new TitleScreen());
+                creating = true;
+                return false;
+            }
             case "worldn" -> {
                 if (!(mc.screen instanceof TitleScreen) && mc.level == null) { pc--; wait = 20; return false; }
                 String name = arg.isEmpty() ? "tx_auto_n_" + System.currentTimeMillis() % 100000000 : arg;

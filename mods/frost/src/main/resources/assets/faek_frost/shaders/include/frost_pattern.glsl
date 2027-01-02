@@ -28,6 +28,25 @@ float faekNoise(ivec3 t, int k, uint salt) {
     return mix(mix(a, b, w.y), mix(d, e, w.y), w.z);
 }
 
+// s-0704: leaves go completely white once the frost has settled, on every face (also under the canopy)
+vec4 faekLeaf(ivec3 t, float f) {
+    float a = smoothstep(0.05, 0.45, f);
+    if (a <= 0.0) return vec4(0.0);
+    float shade = (faekRand(t, 11u) - 0.5) * 0.06 + (faekNoise(t, 2, 37u) - 0.5) * 0.06;
+    return vec4(clamp(vec3(0.93, 0.95, 0.98) + shade, 0.0, 1.0), a);
+}
+
+// s-0704: world anchored structure inside ice blocks (no per block tiling).
+// x = deep blue body 0..1, y = healed crack 0..1, z = packed snow drift lying on top 0..1
+vec3 faekIce(ivec3 t) {
+    float body = faekNoise(t, 5, 211u);
+    float ridge = 1.0 - abs(faekNoise(t, 4, 223u) + 0.3 * faekNoise(t, 2, 227u) - 0.65) * 2.0;
+    float crack = smoothstep(0.93, 0.99, ridge) * smoothstep(0.35, 0.6, faekNoise(t, 5, 229u));
+    ivec3 s = ivec3(t.x + (t.z >> 2), t.y, t.z);                      // drifts are stretched by the wind
+    float drift = faekNoise(s, 6, 233u) * 0.65 + faekNoise(s, 3, 239u) * 0.25 + faekRand(t, 241u) * 0.1;
+    return vec3(body, crack, smoothstep(0.60, 0.66, drift));
+}
+
 vec4 faekFrost(ivec3 t, vec3 n, float f, int below, bool ice) {
     if (f <= 0.02 || n.y < -0.5) return vec4(0.0);
     bool up = n.y > 0.5;
@@ -48,6 +67,17 @@ vec4 faekFrost(ivec3 t, vec3 n, float f, int below, bool ice) {
         snow = f > 0.5 && below >= 0 && below < drip ? 1.0 : 0.0;    // snow lip over the top edge of the wall
         float patches = faekNoise(t, 5, 131u);                       // wind-blown patches a couple of blocks across
         rime = step(v, f * (0.16 + 0.55 * patches));
+        // s-0704: icicles hanging from the top edge of walls
+        if (f > 0.5 && below >= drip) {
+            ivec3 ic = ivec3(u, int(n.x * 2.0 + n.z * 3.0), (t.y + below) >> 4);
+            if (faekRand(ic, 251u) < 0.22 * f) {
+                int len = drip + 2 + int(faekRand(ic, 257u) * 8.0 * f);
+                if (below < len) {
+                    float tip = float(below - drip) / float(len - drip);
+                    return vec4(mix(vec3(0.90, 0.95, 1.0), vec3(0.62, 0.80, 0.97), tip), 0.95 - 0.3 * tip);
+                }
+            }
+        }
     }
     float spark = grain > 0.975 ? 0.07 : 0.0;
     if (ice) {                                                       // metal / polished: a clear glaze, no snow on it

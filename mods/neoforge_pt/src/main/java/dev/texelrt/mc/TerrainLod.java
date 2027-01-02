@@ -860,6 +860,8 @@ public final class TerrainLod {
             int kind = kindOf(st);
             b.top = up[0]; b.topKind = up[1] >= 0 ? kind : 0;
             b.side = sd[0]; b.sideKind = sd[1] >= 0 ? kind : 0;
+            // s-0704: distant canopies are white too when the winter mod is there
+            if (st.is(BlockTags.LEAVES) && net.neoforged.fml.ModList.get().isLoaded("faek_frost")) { b.top = b.side = 0xEDF2FA; b.topKind = b.sideKind = 0; }
         } catch (Throwable e) {
             b.top = b.side = st.getMapColor(EmptyBlockGetter.INSTANCE, BlockPos.ZERO).col;
         }

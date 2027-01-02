@@ -1726,7 +1726,7 @@ public final class RtRenderer implements AutoCloseable {
         }
         if (p.frostShips != null) frostBuf.mapped.asIntBuffer().put(65536, p.frostShips);
         else frostBuf.mapped.putInt(65536 * 4, 0);
-        b.putLong(frostBuf.address).putInt(p.frost != null ? 1 : 0).putFloat(p.frostFar);
+        b.putLong(frostBuf.address).putInt((p.frost != null ? 1 : 0) | (Math.round(Math.max(0f, Math.min(1f, p.snowfall)) * 255f) << 8)).putFloat(p.frostFar);
         b.clear();
     }
 

@@ -1,0 +1,9 @@
+{
+ "replace": false,
+ "entries": [
+  "faek_frost:ice_plants",
+  "faek_frost:packed_ice_exotic",
+  "faek_frost:blue_ice_ancient",
+  "faek_frost:drowned_prismarine"
+ ]
+}

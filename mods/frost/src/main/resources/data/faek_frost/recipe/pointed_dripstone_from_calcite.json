@@ -1,0 +1,17 @@
+{
+ "type": "minecraft:crafting_shaped",
+ "category": "misc",
+ "pattern": [
+  "C",
+  "C"
+ ],
+ "key": {
+  "C": {
+   "item": "minecraft:calcite"
+  }
+ },
+ "result": {
+  "id": "minecraft:pointed_dripstone",
+  "count": 2
+ }
+}

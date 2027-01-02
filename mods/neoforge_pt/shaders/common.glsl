@@ -104,7 +104,8 @@ layout(set = 0, binding = 6, std140) uniform Frame {
     vec4 ilP[8];      // dropped glowing items: xyz camera-relative position, w reach
     vec4 ilC[8];      // rgb colour x strength, same scale as hl1
     vec4 hz[8];       // s-0666: per compass direction (32 sectors, angle atan(z, x)) the distance where the loaded terrain ends
-    uint64_t frostAddr; uint frostOn; float frostFar;   // s-0686: rime / snow (faek_frost); frostFar = typical amount beyond the window
+    uint64_t frostAddr; uint frostOn; float frostFar;   // frostOn: bit 0 = faek_frost, bits 8..15 = snowfall traced as flakes (s-0704)
+    // s-0686: rime / snow (faek_frost); frostFar = typical amount beyond the window
 };
 // s-0368: the atlas texture is the original block atlas in its top part plus every frame of every animated sprite below it.
 // `animId` (the vertex `pad` field, 0 = static) selects the frame at the current time (f1.w); frames come in mcmeta order.
@@ -151,6 +152,7 @@ const uint INFO_CUTOUT = 0x100u, INFO_WATER = 0x200u, INFO_ENTITY = 0x400u, INFO
 const uint INFO_CLEAR = 0x10u, INFO_ICE = 0x20u;
 // s-0565 (u-0117): INFO_SELF = the first-person player's own body. Camera, shadow and bounce rays pass through it; mirror rays (traceMirror) see it.
 const uint INFO_SELF = 0x40u;
+const uint INFO_LEAVES = 0x200000u, INFO_ICEBLOCK = 0x400000u;   // s-0704
 const uint INFO_BODY = 0x100000u;   // s-0703: cutout-layer face of a solid block: not a thin sheet for SSS
 bool gMirror = false;
 // INFO_FLAT (s-0459): terrain LOD cell. tint = albedo (no texture, no labPBR), u/v = cell centre (section local x/z), pad = LOD level.
@@ -913,9 +915,20 @@ vec4 frostShip(Hit h) {
 int so_y(Hit h) { return int(sec[h.s].oy); }
 
 vec4 frostAt(Hit h) {
-    if (frostOn == 0u || (h.info & (INFO_WATER | INFO_GLASS | INFO_SELF)) != 0u) return vec4(0.0);
+    if ((frostOn & 1u) == 0u || (h.info & (INFO_WATER | INFO_GLASS | INFO_SELF)) != 0u) return vec4(0.0);
     if ((h.info & INFO_ENTITY) != 0u) return frostShip(h);
     if ((h.info & INFO_ENTATLAS) != 0u) return vec4(0.0);
+    if ((h.info & INFO_LEAVES) != 0u) {                 // s-0704: white all over, no exposure test
+        ivec3 so = ivec3(sec[h.s].ox, sec[h.s].oy, sec[h.s].oz);
+        ivec3 col = so + ivec3(floor(h.lp + h.n * 0.01));
+        ivec2 rel = col.xz - ivec2(int(u2.z), int(u2.w));
+        float f = frostFar;
+        if (abs(rel.x) <= 126 && abs(rel.y) <= 126) {
+            uint v = FrostBuf(frostAddr).c[uint(col.x & 255) | (uint(col.z & 255) << 8)];
+            if (v != 0u) f = float(v & 255u) * (1.0 / 255.0) * step(float(int(v >> 8u) - 2048) - 16.0, float(so.y) + h.lp.y);   // cave leaves stay green
+        }
+        return faekLeaf(so * 16 + ivec3(floor((h.lp - h.n * 0.01) * 16.0)), f);
+    }
     vec3 an = abs(h.n);
     if (max(an.x, max(an.y, an.z)) < 0.99) {
         // crossed plant planes (grass, flowers, ferns): rime that thickens towards the tips
@@ -975,6 +988,9 @@ vec4 frostAt(Hit h) {
     return faekFrost(texel, n, f, below, frostIcy(h));
 }
 
+// s-0704: the texel of a hit on an ice block, for faekIce()
+ivec3 iceTexel(Hit h) { return ivec3(sec[h.s].ox, sec[h.s].oy, sec[h.s].oz) * 16 + ivec3(floor((h.lp - h.n * 0.01) * 16.0)); }
+
 void surfaceOf(Hit h, out vec3 alb, out float emis) {
     vec3 tex = (h.info & INFO_FLAT) != 0u ? vec3(1.0) : ((h.info & INFO_ENTATLAS) != 0u ? textureLod(atlasE, h.uv, 0.0) : atlasTex(h.uv, h.anim, 0.0)).rgb;
     vec3 tint = vec3(float((h.tint >> 16) & 255u), float((h.tint >> 8) & 255u), float(h.tint & 255u)) * (1.0 / 255.0);
@@ -995,7 +1011,13 @@ void surfaceOf(Hit h, out vec3 alb, out float emis) {
         if ((h.info & INFO_EMAP) != 0u) emis = e < 254.5 ? e / 254.0 : 0.0;
         else if (e < 254.5) emis = max(emis, e / 254.0);
     }
-    if (emis <= 0.0) {
+    if ((h.info & INFO_ICEBLOCK) != 0u) {
+        vec3 ic = faekIce(iceTexel(h));
+        alb *= mix(vec3(0.72, 0.87, 0.98), vec3(1.10), smoothstep(0.25, 0.75, ic.x));
+        alb = mix(alb, vec3(0.78, 0.86, 0.95), ic.y * 0.7);
+        if (h.n.y > 0.5 && (frostOn & 1u) != 0u) alb = mix(alb, vec3(0.80, 0.84, 0.90), ic.z * frostAt(h).a);
+    }
+    if (emis <= 0.0 && (h.info & INFO_ICEBLOCK) == 0u) {
         vec4 fr = frostAt(h);
         if (fr.a > 0.0) alb = mix(alb, pow(fr.rgb, vec3(2.2)), fr.a);
     }
@@ -1054,7 +1076,14 @@ Material decodePbr(Hit h, vec3 alb) {
         m.ns = normalize(h.tn * xy.x + h.bn * xy.y + h.n * z);
     }
     m.ao = mix(1.0, nt.b, f1.y);
-    if (frostAt(h).a > 0.2) {            // s-0686: covered texels are rough dielectric, not the block underneath
+    if ((h.info & INFO_ICEBLOCK) != 0u) {
+        vec3 ic = faekIce(iceTexel(h));
+        float snow = h.n.y > 0.5 && (frostOn & 1u) != 0u ? ic.z * step(0.2, frostAt(h).a) : 0.0;
+        m.metal = false;
+        m.f0 = vec3(snow > 0.5 ? 7.0 / 255.0 : 0.02);
+        m.alpha = snow > 0.5 ? 0.5 : mix(0.006, 0.18, ic.y);
+        if (snow > 0.5) m.ns = h.n;
+    } else if (frostAt(h).a > 0.2) {            // s-0686: covered texels are rough dielectric, not the block underneath
         m.metal = false;
         m.f0 = vec3(frostIcy(h) ? 0.04 : 7.0 / 255.0);     // 7/255 = the snow marker: pass_resolve glitters on it
         m.alpha = frostIcy(h) ? 0.02 : max(m.alpha, 0.45);     // ice is glossy, snow is not
@@ -1634,7 +1663,7 @@ vec3 heldLight(vec3 P, vec3 N, vec3 Ng, out vec3 L) {
     vec3 sum = pointLamp(hl0.xyz, hl0.w, hl1.rgb, 0.1, P, N, Ng, L);
     for (int i = 0; i < int(il.x); i++) {
         vec3 Li;
-        vec3 e = pointLamp(ilP[i].xyz, ilP[i].w, ilC[i].rgb, 0.3, P, N, Ng, Li);
+        vec3 e = pointLamp(ilP[i].xyz, ilP[i].w, ilC[i].rgb, max(ilC[i].w, 0.3), P, N, Ng, Li);
         if (e.r + e.g + e.b > 0.0) { if (sum.r + sum.g + sum.b <= 0.0) L = Li; sum += e; }
     }
     return sum;

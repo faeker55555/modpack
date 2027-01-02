@@ -87,6 +87,12 @@ public final class WorldSnow {
         }
     }
 
+    /** Layers of the first snow cover: mostly one, long wind drifts of two and three. */
+    private static int drift(int x, int z) {
+        double a = Math.sin(x * 0.11 + Math.sin(z * 0.07) * 2.3) + Math.sin(z * 0.17 + x * 0.05);
+        return a > 1.45 ? 3 : a > 0.8 ? 2 : 1;
+    }
+
     private static void cover(ServerLevel level, int x0, int z0) {
         BlockPos.MutableBlockPos pos = new BlockPos.MutableBlockPos();
         for (int i = 0; i < 256; i++) {
@@ -98,7 +104,11 @@ public final class WorldSnow {
             // grass tufts would leave bare holes in the cover
             BlockState there = level.getBlockState(top);
             if (!SnowLogging.available() && (there.is(Blocks.SHORT_GRASS) || there.is(Blocks.FERN))) level.setBlock(top, Blocks.AIR.defaultBlockState(), 2);
-            if (biome.shouldSnow(level, top)) level.setBlock(top, Blocks.SNOW.defaultBlockState(), 2);
+            if (biome.shouldSnow(level, top)) {
+                int have = level.getBlockState(top).is(Blocks.SNOW) ? level.getBlockState(top).getValue(net.minecraft.world.level.block.SnowLayerBlock.LAYERS) : 0;
+                int want = Math.max(have, drift(top.getX(), top.getZ()));
+                if (want != have) level.setBlock(top, Blocks.SNOW.defaultBlockState().setValue(net.minecraft.world.level.block.SnowLayerBlock.LAYERS, want), 2);
+            }
             if (biome.coldEnoughToSnow(top)) {
                 SnowLogging.fill(level, top);          // grass, flowers
                 SnowLogging.fill(level, top.below());  // fences, walls, stairs, slabs

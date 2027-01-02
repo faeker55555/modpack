@@ -203,7 +203,9 @@ public final class EntityCapture {
                         BlockPos bp = be.getBlockPos();
                         double ddx = bp.getX() + 0.5 - camX, ddy = bp.getY() + 0.5 - camY, ddz = bp.getZ() + 0.5 - camZ;
                         if (ddx * ddx + ddy * ddy + ddz * ddz > r2) continue;
-                        renderBlockEntity(bd, be, partial, src, null, 0x20000000 ^ SableBridge.tagOf(new java.util.UUID(0, 0), bp));
+                        int tag = 0x20000000 ^ SableBridge.tagOf(new java.util.UUID(0, 0), bp);
+                        if (HeldLight.isTank(be.getBlockState())) glowing.put(tag, be.getBlockState().getLightEmission(level, bp) & 15);   // s-0704 (#25): the fluid glows
+                        renderBlockEntity(bd, be, partial, src, null, tag);
                     }
                 }
             }

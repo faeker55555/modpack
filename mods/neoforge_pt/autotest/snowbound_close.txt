@@ -1,0 +1,35 @@
+# s-0704: snow beside a lantern, and a lava tank in a closed stone room (#25)
+worlds tx_snowclose_s0704
+waitsec 5
+cmd gamemode spectator
+cmd gamerule doDaylightCycle false
+cmd gamerule doWeatherCycle false
+cmd time set midnight
+gui off
+dynres off
+rt on
+fx override on
+cmd tp @s 1000.5 260 996.5
+waitsec 12
+cmd fill 985 249 985 1015 249 1015 stone_bricks
+cmd fill 985 250 985 1015 265 1015 air
+cmd fill 1003 250 1002 1003 253 1002 spruce_planks
+cmd setblock 1002 251 1002 lantern
+cmd setblock 1002 250 1002 spruce_planks
+cmd frost set 1
+cmd weather rain 100000
+cmd tp @s 1000.2 251.0 1000.2 -42 2
+waitsec 20
+shot g_lantern_snow
+cmd weather clear
+cmd frost set 0
+cmd fill 996 250 1000 1004 254 1008 stone hollow
+cmd setblock 1000 251 1005 create:fluid_tank
+waitsec 2
+cmd data merge block 1000 251 1005 {TankContent:{Fluid:{id:"minecraft:lava",amount:8000}},Luminosity:15}
+cmd tp @s 1000.5 251 1001.5 0 10
+waitsec 12
+shot f_tank_lit
+cmd data get block 1000 251 1005
+waitsec 2
+quit

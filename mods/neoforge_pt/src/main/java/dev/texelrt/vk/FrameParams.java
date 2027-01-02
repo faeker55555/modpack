@@ -48,6 +48,8 @@ public final class FrameParams {
     public int[] frost;
     public int frostVersion;
     public float frostFar;
+    /** s-0704: snowfall around the camera 0..1, drawn as traced flakes. */
+    public float snowfall;
     public int[] frostShips;
     public int pathsPerTexel = 2;
     /** TexelAS adaptive sampling: per-texel paths from convergence state (pathsPerTexel then only scales the history capacity, history x pathsPerTexel paths). */
