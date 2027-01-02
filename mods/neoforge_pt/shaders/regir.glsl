@@ -232,7 +232,9 @@ bool regirNEE(vec3 P, vec3 N, inout uint rng, out vec3 res) {
         }
     }
     float dist = sqrt(selD2);
-    bool occ = occluded(o, (selQ - o) / dist, dist * 0.998 - 0.01);
+    float ppw;
+    bool occ = !ppVisible(o, (selQ - o) / dist, dist * 0.998 - 0.01, selQ, rng, ppw);
+    res *= ppw;
     if (visOn && rgvt[idx] == vtag && (tries < 96u || rnd(rng) < 0.25)) {
         atomicAdd(rgv[idx * RG_VBINS + vb], occ ? 1u : 0x00010001u);
     }

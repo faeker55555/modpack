@@ -650,6 +650,7 @@ bool occludedM(vec3 o, vec3 d, float tmax, uint mask) {
 }
 
 bool occluded(vec3 o, vec3 d, float tmax) { return occludedM(o, d, tmax, rayMask(o)); }
+bool ppVisible(vec3 o, vec3 wi, float tmax, vec3 target, inout uint rng, out float w);
 
 // ------------------------------------------------------------------ texel sampler
 // ------------------------------------------------------------------ texel LOD (s-0458)
@@ -1239,12 +1240,13 @@ vec3 lightNEE(vec3 P, vec3 N, inout uint rng) {
     if (!sampleLight(o, rng, wi, dist, Le, pdfW)) return vec3(0.0);
     float cosV = dot(N, wi);
     if (cosV <= 0.0) return vec3(0.0);
-    if (occluded(o, wi, dist * 0.998 - 0.01)) return vec3(0.0);
+    float ppw;
+    if (!ppVisible(o, wi, dist * 0.998 - 0.01, o + wi * dist, rng, ppw)) return vec3(0.0);
     float pb = cosV / PI;
     float pk = pdfW * regirMisK();
     if (regirOn() && float(REGIR_LAMP_MIS) > 0.0 && g_lampPl >= 0.0) pk = float(REGIR_LAMP_MIS) * g_lampPl;
     float wl = pk * pk / (pk * pk + pb * pb);      // power heuristic against cosine sampling
-    return Le * (cosV / pdfW * wl);
+    return Le * (cosV / pdfW * wl * ppw);
 }
 
 // Weight of a cosine-sampled ray that hit an emissive triangle (counterpart of lightNEE's wl).
@@ -1298,6 +1300,42 @@ const float RC_FIX = 4096.0;         // fixed point of the per-frame sums
 const float RC_MIN = 12.0;           // samples a cell needs before paths may end in it
 const float RC_CAP = 768.0;          // history length in samples
 bool cellsOn() { return (u2.x & 128u) != 0u; }
+#ifndef NEEPP_QMIN
+#define NEEPP_QMIN 0.1
+#endif
+#ifndef NEEPP_RES
+#define NEEPP_RES 1
+#endif
+#ifndef NEEPP_MIN
+#define NEEPP_MIN 16
+#endif
+// s-0700: true = the lamp point is visible; w = 1/q of the roulette that let the ray be traced.
+bool ppVisible(vec3 o, vec3 wi, float tmax, vec3 target, inout uint rng, out float w) {
+    w = 1.0;
+#ifdef NEEPP
+    ivec3 cam = rgCamI();
+    ivec3 a = ivec3(floor((o + f3.xyz) * float(NEEPP_RES))) + cam * NEEPP_RES;
+    ivec3 b = ivec3(floor(target + f3.xyz)) + cam;
+    uint h = pcg(uint(a.x) * 73856093u ^ pcg(uint(a.y) * 19349663u ^ pcg(uint(a.z) * 83492791u ^ pcg(uint(b.x) ^ pcg(uint(b.y) ^ pcg(uint(b.z)))))));
+    uint idx = h & RC_MASK, fld = (h >> 20) % 3u;
+    uint s = fld == 0u ? rcell[idx].r1 : fld == 1u ? rcell[idx].r2 : rcell[idx].r3;
+    uint n = s >> 16, v = s & 0xFFFFu;
+    if (n >= uint(NEEPP_MIN)) {
+        float q = clamp((float(v) + 0.5) / (float(n) + 1.0), float(NEEPP_QMIN), 1.0);
+        if (rnd(rng) >= q) return false;
+        w = 1.0 / q;
+    }
+    bool vis = !occluded(o, wi, tmax);
+    uint add = 0x10000u + (vis ? 1u : 0u);
+    uint half_ = ((n >> 1) << 16) | (v >> 1);              // forget slowly so that block edits are picked up (racy on purpose)
+    if (fld == 0u) { if (n > 1024u) rcell[idx].r1 = half_; else atomicAdd(rcell[idx].r1, add); }
+    else if (fld == 1u) { if (n > 1024u) rcell[idx].r2 = half_; else atomicAdd(rcell[idx].r2, add); }
+    else { if (n > 1024u) rcell[idx].r3 = half_; else atomicAdd(rcell[idx].r3, add); }
+    return vis;
+#else
+    return !occluded(o, wi, tmax);
+#endif
+}
 
 uint rcKey(Hit h) {
     vec3 an = abs(h.n);
@@ -1748,8 +1786,9 @@ vec3 rsvNEE(vec3 P, vec3 N, inout uint rng, out Rsv sel) {
     float cosV = dot(N, wi);
     float cosL = abs(dot(sel.nL, wi));
     if (cosV <= 0.0 || cosL < 1e-3) return vec3(0.0);
-    if (occluded(o, wi, dist * 0.998 - 0.01)) return vec3(0.0);
-    return sel.Le * (cosV * cosL / d2 * sel.W);
+    float ppw;
+    if (!ppVisible(o, wi, dist * 0.998 - 0.01, sel.q, rng, ppw)) return vec3(0.0);
+    return sel.Le * (cosV * cosL / d2 * sel.W * ppw);
 }
 
 // ------------------------------------------------------------------ water medium (s-0367)
