@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "packId": "faekpack",
   "packName": "FaekPack (Create + Aeronautics + TexelRT)",
-  "packVersion": "0.1.12",
+  "packVersion": "0.1.13",
   "minecraft": "1.21.1",
   "neoforge": "21.1.268",
   "profiles": {
@@ -16,9 +16,9 @@
       "name": "TexelRT (neoforge_pt)",
       "kind": "mod",
       "targetPath": "mods/texelrt-0.1.0.jar",
-      "url": "https://github.com/faeker55555/modpack/releases/download/v0.1.12/texelrt-0.1.0-51f03fb.jar",
-      "sha256": "e99ee2136ac5804af1ce2a98682cdf000ba7a38fcaa0e5b988cfab3da5ca9baa",
-      "size": 11691558,
+      "url": "https://github.com/faeker55555/modpack/releases/download/v0.1.13/texelrt-0.1.0-bcfd88d.jar",
+      "sha256": "e2c2ed961b56b81538fa789e3886b325036af3a750ea98cc7ed4a4d9512582c7",
+      "size": 10055389,
       "side": "client",
       "profiles": [
         "minimal",
