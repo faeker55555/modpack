@@ -1011,16 +1011,15 @@ void surfaceOf(Hit h, out vec3 alb, out float emis) {
         if ((h.info & INFO_EMAP) != 0u) emis = e < 254.5 ? e / 254.0 : 0.0;
         else if (e < 254.5) emis = max(emis, e / 254.0);
     }
-    if ((h.info & INFO_ICEBLOCK) != 0u) {
+    bool iceBlk = (h.info & INFO_ICEBLOCK) != 0u;
+    vec4 fr = (iceBlk ? h.n.y > 0.5 : emis <= 0.0) ? frostAt(h) : vec4(0.0);   // s-0706: one inlined copy, not two
+    if (iceBlk) {
         vec3 ic = faekIce(iceTexel(h));
         alb *= mix(vec3(0.72, 0.87, 0.98), vec3(1.10), smoothstep(0.25, 0.75, ic.x));
         alb = mix(alb, vec3(0.78, 0.86, 0.95), ic.y * 0.7);
-        if (h.n.y > 0.5 && (frostOn & 1u) != 0u) alb = mix(alb, vec3(0.80, 0.84, 0.90), ic.z * frostAt(h).a);
+        if (h.n.y > 0.5 && (frostOn & 1u) != 0u) alb = mix(alb, vec3(0.80, 0.84, 0.90), ic.z * fr.a);
     }
-    if (emis <= 0.0 && (h.info & INFO_ICEBLOCK) == 0u) {
-        vec4 fr = frostAt(h);
-        if (fr.a > 0.0) alb = mix(alb, pow(fr.rgb, vec3(2.2)), fr.a);
-    }
+    if (!iceBlk && fr.a > 0.0) alb = mix(alb, pow(fr.rgb, vec3(2.2)), fr.a);
 }
 
 // ------------------------------------------------------------------ labPBR 1.3
@@ -1076,14 +1075,16 @@ Material decodePbr(Hit h, vec3 alb) {
         m.ns = normalize(h.tn * xy.x + h.bn * xy.y + h.n * z);
     }
     m.ao = mix(1.0, nt.b, f1.y);
-    if ((h.info & INFO_ICEBLOCK) != 0u) {
+    bool iceBlk = (h.info & INFO_ICEBLOCK) != 0u;
+    float cover = !iceBlk || h.n.y > 0.5 ? frostAt(h).a : 0.0;   // s-0706: one call site
+    if (iceBlk) {
         vec3 ic = faekIce(iceTexel(h));
-        float snow = h.n.y > 0.5 && (frostOn & 1u) != 0u ? ic.z * step(0.2, frostAt(h).a) : 0.0;
+        float snow = h.n.y > 0.5 ? ic.z * step(0.2, cover) : 0.0;
         m.metal = false;
         m.f0 = vec3(snow > 0.5 ? 7.0 / 255.0 : 0.02);
         m.alpha = snow > 0.5 ? 0.5 : mix(0.006, 0.18, ic.y);
         if (snow > 0.5) m.ns = h.n;
-    } else if (frostAt(h).a > 0.2) {            // s-0686: covered texels are rough dielectric, not the block underneath
+    } else if (cover > 0.2) {            // s-0686: covered texels are rough dielectric, not the block underneath
         m.metal = false;
         m.f0 = vec3(frostIcy(h) ? 0.04 : 7.0 / 255.0);     // 7/255 = the snow marker: pass_resolve glitters on it
         m.alpha = frostIcy(h) ? 0.02 : max(m.alpha, 0.45);     // ice is glossy, snow is not
