@@ -12,7 +12,27 @@ void main() {
     uvec4 h = rgh[idx];
     if (h.x == 0u || u0.x + 1u - h.x > 2u || !regirOn()) return;
     ivec3 c = ivec3(h.yzw);
-    vec3 centre = vec3(c * 4 - rgCamI()) - f3.xyz + 0.5 * RG_CELL;
+    vec3 centre = rgCellCentre(c);
+    bool visOn = regirVisOn();
+    uint vtag = rgTag(c, 0u) | 1u;
+    bool resetVis = visOn && (rgvt[idx] != vtag);
+    if (visOn) {
+        if (s < RG_VBINS) {
+            if (resetVis) {
+                rgv[idx * RG_VBINS + s] = 0u;
+            } else {
+                uint v = rgv[idx * RG_VBINS + s];
+                uint tries = v & 0xFFFFu;
+                if (tries >= 48u || (tries > 4u && ((u0.x + idx) & 15u) == 0u)) {
+                    uint hits = v >> 16;
+                    rgv[idx * RG_VBINS + s] = ((hits >> 1) << 16) | (tries >> 1);
+                }
+            }
+        }
+        if (s == 0u && resetVis) rgvt[idx] = vtag;
+        barrier();
+        memoryBarrierBuffer();
+    }
     uint rng = pcg(gid ^ pcg(u0.x * 0x9E3779B9u + 7u));
     uint n = lhead.x;
     float wsum = 0.0, selT = 0.0, selPdf = 0.0;
@@ -44,6 +64,7 @@ void main() {
         if (one && dot(nL, d) < -7.0) continue;
         vec3 tc = vec3(float((b.w >> 16) & 255u), float((b.w >> 8) & 255u), float(b.w & 255u)) * (1.0 / 255.0);
         float t = max(float(cc.w & 15u), 1.0) * max(dot(tc, vec3(0.3, 0.5, 0.2)), 0.05) / max(dot(d, d), 0.5 * RG_CELL * RG_CELL);
+        if (visOn && !resetVis) t *= rgVisPrior(idx, q - centre);
         float pdfA = pSel / (0.5 * cl);
         float w = t / pdfA;
         wsum += w;

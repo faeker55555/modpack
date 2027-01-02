@@ -74,6 +74,7 @@ public final class TexelRtScreen extends Screen {
                 add(dbl(RtConfig.EMISSION_SCALE, 0.0, 50.0, 1.0, v -> "Lamp strength: " + Math.round(v)), "Brightness of torches, lava, glowstone ...");
                 toggle(RtConfig.HELD_LIGHT, "Light in hand", "A torch or lantern you carry lights the world, with shadows on the texel grid");
                 toggle(RtConfig.MIS_ENABLED, "Direct lamp sampling", "Aim rays at lamps (multiple importance sampling)");
+                toggle(RtConfig.REGIR, "ReGIR light grid", "World-space light reservoir grid with visibility learning");
                 toggle(RtConfig.SPATIAL_REUSE, "Lamp sample reuse", "Reservoirs shared between texels; rarely worth its cost");
                 toggle(RtConfig.SPECTRAL, "Spectral tracing", "Wavelengths instead of RGB. Turns radiance cells off");
             }

@@ -1212,6 +1212,7 @@ private void queueNeighbours(long k) {
         p.submerged = camera.getFluidInCamera() == FogType.WATER;
         p.lavaSubmerged = camera.getFluidInCamera() == FogType.LAVA;
         p.mis = RtConfig.MIS_ENABLED.get();
+        p.regir = RtConfig.REGIR.get();
         p.spatialReuse = RtConfig.SPATIAL_REUSE.get();
         p.spectral = RtConfig.SPECTRAL.get();
         p.fogDensity = RtConfig.FOG_ENABLED.get() ? RtConfig.FOG_DENSITY.get().floatValue() : 0f;

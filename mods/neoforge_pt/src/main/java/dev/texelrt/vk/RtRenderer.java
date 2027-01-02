@@ -123,9 +123,9 @@ public final class RtRenderer implements AutoCloseable {
     /** Sizes mirror SKY_W/SKY_H and FROX_W/H/D in common.glsl. */
     private static final int SKY_TEXELS = 64 * 48, FROX_COLS = 128 * 72, FROX_SLICES = 24;
     private GpuBuffer skyBuf, froxBuf, mirrorBuf, regirBuf;
-    /** ReGIR grid, mirrors regir.glsl: 16384 cells (16 B header + 4 B tag) of 64 slots of 32 B. */
-    private static final int REGIR_CELLS = 32 * 16 * 32, REGIR_SLOTS = 64;
-    private static final long REGIR_BYTES = REGIR_CELLS * (20L + REGIR_SLOTS * 32L);
+    /** ReGIR grid, mirrors regir.glsl: 16384 cells (16 B header + 4 B tag + 4 B visTag + 32*4 B visBins) of 64 slots of 32 B. */
+    private static final int REGIR_CELLS = 32 * 16 * 32, REGIR_SLOTS = 64, REGIR_VBINS = 32;
+    private static final long REGIR_BYTES = REGIR_CELLS * (24L + REGIR_VBINS * 4L + REGIR_SLOTS * 32L);
     /** Eye adaptation (autoExposure): multiplier on FrameParams.exposure, last metered average luminance. */
     private float autoExp = 1f;
     private float meterLum = 0f, meterTime = 0f;
@@ -1685,6 +1685,7 @@ public final class RtRenderer implements AutoCloseable {
         if (fogFroxelsOn(p)) uf |= 8192;
         uf |= 32768;
         if (regirOn(p)) uf |= 65536;
+        if (regirVisOn(p)) uf |= 131072;
         // radiance cells age like the texel histories: with the drift clock, plus a cut when blocks changed since the last frame
         float cellKeep = (float) Math.exp(-Math.max(0.0, driftClock - prevCellDrift));
         if (evCount != prevCellEvents) cellKeep *= 0.15f;
@@ -1729,9 +1730,11 @@ public final class RtRenderer implements AutoCloseable {
         b.clear();
     }
 
-    /** A/B switch: -Dtexelrt.regir=false forces the old light sampling. */
+    /** A/B switch: -Dtexelrt.regir=false forces the old light sampling; -Dtexelrt.regirVis=false disables cell visibility bins. */
     private static final boolean NO_REGIR = "false".equals(System.getProperty("texelrt.regir"));
+    private static final boolean NO_REGIR_VIS = "false".equals(System.getProperty("texelrt.regirVis"));
     private static boolean regirOn(FrameParams p) { return p.regir && !NO_REGIR; }
+    private static boolean regirVisOn(FrameParams p) { return regirOn(p) && !NO_REGIR_VIS; }
 
     private static boolean fogFroxelsOn(FrameParams p) { return p.fogFroxels && p.fogDensity > 0f && p.fogSteps > 0 && !p.submerged && !p.lavaSubmerged; }
 

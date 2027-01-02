@@ -56,6 +56,7 @@ public final class RtConfig {
     public static final ModConfigSpec.IntValue ENTITY_RANGE;
     public static final ModConfigSpec.BooleanValue ENTITY_TEXELS, BLOCK_ENTITIES_ENABLED, SABLE_ENABLED, FLYWHEEL_OFF, FLYWHEEL_NATIVE, SABLE_TERRAIN;
     public static final ModConfigSpec.BooleanValue MIS_ENABLED;
+    public static final ModConfigSpec.BooleanValue REGIR;
     public static final ModConfigSpec.BooleanValue SPATIAL_REUSE;
     public static final ModConfigSpec.BooleanValue SPECTRAL;
     public static final ModConfigSpec.BooleanValue FOG_ENABLED;
@@ -196,6 +197,8 @@ public final class RtConfig {
         MIS_ENABLED = b.comment("Multiple importance sampling: next-event estimation towards emissive blocks (lava, torches, glowstone ...) and the sun",
             "combined with cosine sampling by the power heuristic. Off = cosine sampling only (noisier around small bright lights).")
             .define("mis", true);
+        REGIR = b.comment("ReGIR world-space light grid: resamples nearby visible lamps per 4-block cell instead of sampling the whole light list.")
+            .define("regir", true);
         SPATIAL_REUSE = b.comment("Spatial reuse of light samples (ReSTIR-style reservoirs per cache texel, shared with coplanar neighbours and the previous frames).",
             "Experimental, off by default: unbiased in the harness but no measured gain yet. Needs MIS and an uncapped light list; costs 32 bytes of video memory per cache entry (64 MB at the default cache size).")
             .define("spatialReuse", false);
